@@ -57,7 +57,7 @@ export function Markdown({ text, renderCite, highlightRows }: Props) {
             )}
             <tbody>
               {body.map((r, ri) => (
-                <tr key={ri} className={highlightRows?.(r) ? "bg-amber-100" : undefined}>
+                <tr key={ri} className={highlightRows?.(r) ? "is-quoted" : undefined}>
                   {cells(r).map((c, j) => (
                     <td key={j}>{inline(c)}</td>
                   ))}

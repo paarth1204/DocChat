@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { FullPageLoader } from "@/components/FullPageLoader";
 
 export default function Home() {
   const router = useRouter();
@@ -11,5 +12,5 @@ export default function Home() {
       .then(() => router.replace("/app"))
       .catch(() => router.replace("/login"));
   }, [router]);
-  return <div className="flex h-full items-center justify-center text-sm text-stone-500">Loading…</div>;
+  return <FullPageLoader />;
 }

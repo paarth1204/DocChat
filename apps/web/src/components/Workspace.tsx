@@ -2,27 +2,37 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { MenuIcon, UploadCloudIcon } from "lucide-react";
+import { toast } from "sonner";
 import { api, ApiError, isProcessing, type AppConfig, type Chat, type Citation, type DocumentItem, type User } from "@/lib/api";
 import { titleFromFilename, uploadFile } from "@/lib/upload";
-import { Logo } from "./Logo";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { ChatView } from "./ChatView";
 import { CitationPanel } from "./CitationPanel";
-import { DocumentRow } from "./DocumentRow";
 import { DocumentDrawer } from "./DocumentDrawer";
 import { AccountDialog } from "./AccountDialog";
-import { Button, Modal } from "./Modal";
+import { Sidebar, type UploadItem } from "./Sidebar";
 
-interface UploadItem {
-  key: string;
-  name: string;
-  pct: number;
-  error: string | null;
+/** Matches Tailwind's `lg` breakpoint: the source panel docks beside the chat from here up. */
+function useIsWide() {
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const update = () => setWide(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return wide;
 }
 
 export function Workspace() {
   const router = useRouter();
   const params = useSearchParams();
   const chatId = params.get("chat");
+  const wide = useIsWide();
 
   const [user, setUser] = useState<User | null>(null);
   const [cfg, setCfg] = useState<AppConfig | null>(null);
@@ -41,6 +51,7 @@ export function Workspace() {
   const versionTarget = useRef<string | null>(null);
 
   const currentVersions = useRef<Map<string, string | null>>(new Map());
+  const processingIds = useRef<Set<string>>(new Set());
   const loadDocs = useCallback(async () => {
     try {
       const r = await api<{ documents: DocumentItem[] }>("/documents");
@@ -53,6 +64,16 @@ export function Workspace() {
         setChatReload((n) => n + 1);
         setCite(null);
       }
+      // Tell the user when something they were waiting on finishes.
+      const nowProcessing = new Set<string>();
+      for (const d of r.documents) {
+        if (isProcessing(d.pending)) nowProcessing.add(d.id);
+        else if (processingIds.current.has(d.id)) {
+          if (d.pending?.status === "failed") toast.error(`“${d.title}” couldn't be processed`, { description: d.pending.error ?? undefined });
+          else toast.success(`“${d.title}” is ready`, { description: d.current && d.current.n > 1 ? `Answers now come from version ${d.current.n}.` : "You can ask questions about it now." });
+        }
+      }
+      processingIds.current = nowProcessing;
       setDocs(r.documents);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) router.replace("/login");
@@ -106,6 +127,7 @@ export function Workspace() {
 
   async function handleFiles(files: FileList | File[], forDocumentId?: string) {
     if (!cfg) return;
+    setSidebarOpen(false);
     for (const file of Array.from(files)) {
       let documentId: string | undefined = forDocumentId;
       if (!documentId) {
@@ -124,6 +146,7 @@ export function Workspace() {
       try {
         await uploadFile(cfg, file, documentId, (pct) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, pct } : x))));
         setUploads((u) => u.filter((x) => x.key !== key));
+        toast(`Uploaded ${file.name}`, { description: "Reading and indexing it now. This can take a minute for long PDFs." });
         await loadDocs();
       } catch (e) {
         const msg = e instanceof ApiError ? e.message : "Upload failed.";
@@ -138,12 +161,29 @@ export function Workspace() {
   }
 
   async function deleteDocument(doc: DocumentItem) {
-    await api(`/documents/${doc.id}`, { method: "DELETE" });
+    try {
+      await api(`/documents/${doc.id}`, { method: "DELETE" });
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not delete the document. Please try again.");
+      return;
+    }
     setDrawerDocId(null);
     setCite(null);
     await Promise.all([loadDocs(), loadChats()]);
     // Reload the open chat so redacted answers disappear immediately.
     setChatReload((n) => n + 1);
+    toast.success(`Deleted “${doc.title}”`, { description: "The file, its versions and answers that used it are gone." });
+  }
+
+  async function deleteChat(c: Chat) {
+    try {
+      await api(`/chats/${c.id}`, { method: "DELETE" });
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not delete the chat.");
+      return;
+    }
+    setChats((x) => x.filter((y) => y.id !== c.id));
+    if (c.id === chatId) openChat(null);
   }
 
   async function logout() {
@@ -153,9 +193,32 @@ export function Workspace() {
 
   const drawerDoc = docs.find((d) => d.id === drawerDocId) ?? null;
 
+  const sidebar = (
+    <Sidebar
+      user={user}
+      cfg={cfg}
+      docs={docs}
+      chats={chats}
+      uploads={uploads}
+      chatId={chatId}
+      openDocId={drawerDocId}
+      onNewChat={() => openChat(null)}
+      onOpenChat={openChat}
+      onDeleteChat={deleteChat}
+      onOpenDoc={(id) => {
+        setSidebarOpen(false);
+        setDrawerDocId(id);
+      }}
+      onUpload={() => pickFiles()}
+      onDismissUpload={(key) => setUploads((x) => x.filter((y) => y.key !== key))}
+      onAccount={() => setAccountOpen(true)}
+      onSignOut={logout}
+    />
+  );
+
   return (
     <div
-      className="flex h-full"
+      className="flex h-full bg-background"
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -181,139 +244,59 @@ export function Workspace() {
         }}
       />
 
-      {/* Sidebar */}
-      <aside
-        className={`${sidebarOpen ? "fixed inset-y-0 left-0 z-40 flex" : "hidden"} w-72 shrink-0 flex-col border-r border-stone-200 bg-white md:static md:flex`}
-      >
-        <div className="flex items-center gap-2 px-4 py-3">
-          <Logo />
-          <span className="font-semibold tracking-tight">DocChat</span>
-        </div>
-        <div className="px-3">
-          <Button variant="primary" className="w-full" onClick={() => openChat(null)}>
-            + New chat
-          </Button>
-        </div>
+      <aside className="hidden w-72 shrink-0 border-r md:block">{sidebar}</aside>
+      <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
+        <SheetContent side="left" className="w-72 p-0 sm:max-w-72" showCloseButton={false}>
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <SheetDescription className="sr-only">Documents, chats and account</SheetDescription>
+          {sidebar}
+        </SheetContent>
+      </Sheet>
 
-        <div className="mt-4 flex items-center justify-between px-4">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Documents</h2>
-          <button onClick={() => pickFiles()} className="text-xs font-medium text-indigo-600 hover:underline">
-            Upload
-          </button>
-        </div>
-        <div className="mt-1 max-h-[45%] overflow-y-auto px-2">
-          {uploads.map((u) => (
-            <div key={u.key} className="rounded-lg px-2 py-1.5 text-sm">
-              <p className="truncate text-stone-700">{u.name}</p>
-              {u.error ? (
-                <p className="flex items-center justify-between text-xs text-red-600">
-                  {u.error}
-                  <button className="text-stone-500 hover:underline" onClick={() => setUploads((x) => x.filter((y) => y.key !== u.key))}>
-                    Dismiss
-                  </button>
-                </p>
-              ) : (
-                <div className="mt-1 h-1 rounded bg-stone-100">
-                  <div className="h-1 rounded bg-indigo-500 transition-all" style={{ width: `${Math.max(3, u.pct)}%` }} />
-                </div>
-              )}
-            </div>
-          ))}
-          {docs.length === 0 && uploads.length === 0 && (
-            <button
-              onClick={() => pickFiles()}
-              className="mx-2 my-1 block w-[calc(100%-1rem)] rounded-lg border border-dashed border-stone-300 px-3 py-4 text-center text-xs text-stone-500 hover:border-indigo-300 hover:text-indigo-600"
-            >
-              Drop files here or click to upload
-              <br />
-              PDF, DOCX, TXT, MD · up to {cfg?.maxUploadMb ?? 50} MB
-            </button>
-          )}
-          {docs.map((d) => (
-            <DocumentRow key={d.id} doc={d} onOpen={() => setDrawerDocId(d.id)} />
-          ))}
-        </div>
-
-        <h2 className="mt-4 px-4 text-xs font-semibold uppercase tracking-wide text-stone-500">Chats</h2>
-        <nav className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          {chats.length === 0 && <p className="px-2 py-1 text-xs text-stone-500">No chats yet.</p>}
-          {chats.map((c) => (
-            <div key={c.id} className={`group flex items-center rounded-lg ${c.id === chatId ? "bg-indigo-50" : "hover:bg-stone-50"}`}>
-              <button onClick={() => openChat(c.id)} className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-sm text-stone-700">
-                {c.title}
-              </button>
-              <button
-                aria-label="Delete chat"
-                title="Delete chat"
-                onClick={async () => {
-                  await api(`/chats/${c.id}`, { method: "DELETE" });
-                  setChats((x) => x.filter((y) => y.id !== c.id));
-                  if (c.id === chatId) openChat(null);
-                }}
-                className="mr-1 hidden rounded px-1 text-stone-400 hover:bg-stone-200 hover:text-stone-700 group-hover:block"
-              >
-                ✕
-              </button>
-            </div>
-          ))}
-        </nav>
-
-        <div className="flex items-center justify-between border-t border-stone-100 px-4 py-2 text-sm">
-          <span className="truncate text-stone-600" title={user?.email}>
-            {user?.email}
-          </span>
-          <div className="flex shrink-0 gap-2 text-xs">
-            <button onClick={() => setAccountOpen(true)} className="text-stone-500 hover:text-stone-800">
-              Account
-            </button>
-            <button onClick={logout} className="text-stone-500 hover:text-stone-800">
-              Sign out
-            </button>
-          </div>
-        </div>
-      </aside>
-      {sidebarOpen && <div className="fixed inset-0 z-30 bg-stone-900/30 md:hidden" onClick={() => setSidebarOpen(false)} />}
-
-      {/* Main */}
       <main className="relative flex min-w-0 flex-1 flex-col">
-        <button
-          className="absolute left-2 top-2.5 z-10 rounded p-1.5 text-stone-600 hover:bg-stone-100 md:hidden"
-          onClick={() => setSidebarOpen(true)}
-          aria-label="Open menu"
-        >
-          ☰
-        </button>
-        <div className="min-h-0 flex-1">
-          <ChatView
-            chatId={chatId}
-            title={chats.find((c) => c.id === chatId)?.title ?? null}
-            reloadToken={chatReload}
-            documents={docs}
-            ensureChat={async () => {
-              const c = await createChat(null);
-              router.replace(`/app?chat=${c.id}`);
-              return c;
-            }}
-            onChatsChanged={loadChats}
-            onCite={(c, messageId) => setCite({ c, messageId })}
-            activeCite={cite ? { messageId: cite.messageId, n: cite.c.n } : null}
-            initialQuestion={initialQuestion}
-            onInitialQuestionUsed={() => setInitialQuestion(null)}
-            onUploadClick={() => pickFiles()}
-          />
-        </div>
+        <ChatView
+          chatId={chatId}
+          title={chats.find((c) => c.id === chatId)?.title ?? null}
+          reloadToken={chatReload}
+          documents={docs}
+          headerStart={
+            <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+              <MenuIcon />
+            </Button>
+          }
+          ensureChat={async () => {
+            const c = await createChat(null);
+            router.replace(`/app?chat=${c.id}`);
+            return c;
+          }}
+          onChatsChanged={loadChats}
+          onCite={(c, messageId) => setCite({ c, messageId })}
+          activeCite={cite ? { messageId: cite.messageId, n: cite.c.n } : null}
+          initialQuestion={initialQuestion}
+          onInitialQuestionUsed={() => setInitialQuestion(null)}
+          onUploadClick={() => pickFiles()}
+        />
         {dragging && (
-          <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-indigo-400 bg-indigo-50/80 text-indigo-700">
-            Drop to upload
+          <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-primary backdrop-blur-sm">
+            <UploadCloudIcon className="size-8" />
+            <p className="font-medium">Drop to upload</p>
+            <p className="text-xs">PDF, DOCX, TXT or MD</p>
           </div>
         )}
       </main>
 
-      {cite && (
-        <div className="fixed inset-y-0 right-0 z-40 w-full max-w-md lg:static lg:z-auto lg:w-[26rem]">
+      {cite && wide && (
+        <div className="w-[26rem] shrink-0 border-l">
           <CitationPanel citation={cite.c} onClose={() => setCite(null)} />
         </div>
       )}
+      <Sheet open={!!cite && !wide} onOpenChange={(o) => !o && setCite(null)}>
+        <SheetContent side="right" className="w-full p-0 sm:max-w-md">
+          <SheetTitle className="sr-only">Source</SheetTitle>
+          <SheetDescription className="sr-only">The passage this part of the answer came from</SheetDescription>
+          {cite && <CitationPanel citation={cite.c} />}
+        </SheetContent>
+      </Sheet>
 
       {drawerDoc && (
         <DocumentDrawer
@@ -330,29 +313,32 @@ export function Workspace() {
         />
       )}
 
-      {versionPrompt && (
-        <Modal title="Is this a new version?" onClose={() => versionPrompt.resolve("skip")}>
-          <p className="text-sm text-stone-700">
-            You already have <strong>“{versionPrompt.existing.title}”</strong>
-            {versionPrompt.existing.current ? ` (version ${versionPrompt.existing.current.n})` : ""}.
+      <Dialog open={!!versionPrompt} onOpenChange={(o) => !o && versionPrompt?.resolve("skip")}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Is this a new version?</DialogTitle>
+            <DialogDescription>
+              You already have <strong className="text-foreground">“{versionPrompt?.existing.title}”</strong>
+              {versionPrompt?.existing.current ? ` (version ${versionPrompt.existing.current.n})` : ""}.
+            </DialogDescription>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Uploading <strong className="text-foreground">{versionPrompt?.file.name}</strong> as a new version replaces the old one: once it’s processed, answers
+            come only from the new version and the old file is deleted. Until then, the current version keeps answering.
           </p>
-          <p className="mt-2 text-sm text-stone-600">
-            Uploading <strong>{versionPrompt.file.name}</strong> as a new version replaces the old one: once it’s processed, answers come only
-            from the new version and the old file is deleted. Until then, the current version keeps answering.
-          </p>
-          <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" onClick={() => versionPrompt.resolve("skip")}>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => versionPrompt?.resolve("skip")}>
               Cancel
             </Button>
-            <Button onClick={() => versionPrompt.resolve(null)}>Keep both</Button>
-            <Button variant="primary" onClick={() => versionPrompt.resolve(versionPrompt.existing.id)}>
-              Replace with new version
+            <Button variant="outline" onClick={() => versionPrompt?.resolve(null)}>
+              Keep both
             </Button>
-          </div>
-        </Modal>
-      )}
+            <Button onClick={() => versionPrompt && versionPrompt.resolve(versionPrompt.existing.id)}>Replace with new version</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      {accountOpen && <AccountDialog onClose={() => setAccountOpen(false)} onDeleted={() => router.replace("/signup")} />}
+      {accountOpen && <AccountDialog email={user?.email} onClose={() => setAccountOpen(false)} onDeleted={() => router.replace("/signup")} />}
     </div>
   );
 }

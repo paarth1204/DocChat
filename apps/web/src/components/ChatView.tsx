@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ArrowUpIcon, FileTextIcon, FilesIcon, Loader2Icon, MessagesSquareIcon, SparklesIcon, UploadIcon } from "lucide-react";
 import { api, ApiError, askStream, type Chat, type Citation, type DocumentItem, type Message } from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { Answer } from "./Answer";
 
 interface Props {
@@ -18,6 +23,8 @@ interface Props {
   /** Bumped by the parent to force a reload (e.g. after a document was deleted). */
   reloadToken: number;
   title: string | null;
+  /** Rendered at the left of the header (the mobile menu button). */
+  headerStart?: React.ReactNode;
 }
 
 export function ChatView(p: Props) {
@@ -28,6 +35,7 @@ export function ChatView(p: Props) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const skipLoadFor = useRef<string | null>(null);
 
   useEffect(() => {
@@ -35,6 +43,7 @@ export function ChatView(p: Props) {
     if (!p.chatId) {
       setChat(null);
       setMessages([]);
+      inputRef.current?.focus();
       return;
     }
     if (skipLoadFor.current === p.chatId) {
@@ -84,7 +93,7 @@ export function ChatView(p: Props) {
       for await (const ev of askStream(id, q)) {
         if (ev.event === "user") setMessages((m) => m.map((x) => (x.id === tempId ? ev.data : x)));
         else if (ev.event === "status")
-          setStreaming((s) => ({ text: s?.text ?? "", status: ev.data.status === "searching" ? "Searching your documents…" : "Writing answer, checking sources…" }));
+          setStreaming((s) => ({ text: s?.text ?? "", status: ev.data.status === "searching" ? "Searching your documents…" : "Writing the answer and checking sources…" }));
         else if (ev.event === "delta") setStreaming((s) => ({ status: s?.status ?? "", text: (s?.text ?? "") + ev.data.text }));
         else if (ev.event === "done") setMessages((m) => [...m, ev.data]);
       }
@@ -93,6 +102,7 @@ export function ChatView(p: Props) {
     } finally {
       setStreaming(null);
       p.onChatsChanged();
+      inputRef.current?.focus();
     }
   }
 
@@ -108,52 +118,64 @@ export function ChatView(p: Props) {
   const ready = p.documents.filter((d) => d.current);
   const scoped = chat?.documentIds ? p.documents.filter((d) => chat.documentIds!.includes(d.id)) : null;
   const suggestionSource = scoped ?? ready;
-  const suggestions = suggestionSource.flatMap((d) => (d.current?.suggestedQuestions ?? []).slice(0, scoped ? 5 : 2)).slice(0, 6);
+  const suggestions = suggestionSource.flatMap((d) => (d.current?.suggestedQuestions ?? []).slice(0, scoped ? 4 : 2)).slice(0, 4);
   const processing = p.documents.some((d) => !d.current && d.pending);
+  const canAsk = ready.length > 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center gap-2 border-b border-stone-200 bg-white px-5 py-3">
-        <h1 className="truncate pl-8 font-medium md:pl-0">{p.title ?? chat?.title ?? "New chat"}</h1>
-        <span className="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-600">
-          {scoped ? `${scoped.length === 1 ? scoped[0]!.title : `${scoped.length} documents`}` : "All documents"}
-        </span>
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-3 backdrop-blur md:px-5">
+        {p.headerStart}
+        <h1 className="min-w-0 truncate font-medium">{p.title ?? chat?.title ?? "New chat"}</h1>
+        <Badge variant="secondary" className="max-w-[45%] shrink-0 truncate">
+          {scoped?.length === 1 ? <FileTextIcon /> : <FilesIcon />}
+          <span className="truncate">{scoped ? (scoped.length === 1 ? scoped[0]!.title : `${scoped.length} documents`) : "All documents"}</span>
+        </Badge>
       </header>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
-          {loading && <p className="text-sm text-stone-500">Loading…</p>}
+        <div className="mx-auto max-w-3xl space-y-5 px-4 py-6 md:px-6">
+          {loading && (
+            <div className="space-y-5" aria-label="Loading chat">
+              <Skeleton className="ml-auto h-10 w-2/3 rounded-2xl" />
+              <Skeleton className="h-28 w-full rounded-xl" />
+            </div>
+          )}
 
           {!loading && messages.length === 0 && !streaming && (
-            <div className="py-10 text-center">
-              {ready.length === 0 ? (
+            <div className="flex flex-col items-center py-10 text-center md:py-16">
+              <span className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                {canAsk ? <MessagesSquareIcon className="size-6" /> : processing ? <Loader2Icon className="size-6 animate-spin" /> : <UploadIcon className="size-6" />}
+              </span>
+              {!canAsk ? (
                 <>
                   <h2 className="text-lg font-semibold">{processing ? "Your documents are being processed" : "Start by uploading a document"}</h2>
-                  <p className="mx-auto mt-2 max-w-md text-sm text-stone-600">
+                  <p className="mt-2 max-w-md text-sm text-muted-foreground">
                     {processing
-                      ? "Long PDFs with tables can take a minute. You can ask questions as soon as a document shows Ready."
+                      ? "Long PDFs with tables can take a minute. You can ask questions as soon as a document is ready."
                       : "PDF, Word, text or Markdown. Answers come only from your documents, and every answer shows the passage it came from."}
                   </p>
                   {!processing && (
-                    <button onClick={p.onUploadClick} className="mt-5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">
-                      Upload documents
-                    </button>
+                    <Button className="mt-5" size="lg" onClick={p.onUploadClick}>
+                      <UploadIcon /> Upload documents
+                    </Button>
                   )}
                 </>
               ) : (
                 <>
                   <h2 className="text-lg font-semibold">Ask about {scoped?.length === 1 ? `“${scoped[0]!.title}”` : "your documents"}</h2>
-                  <p className="mx-auto mt-2 max-w-md text-sm text-stone-600">
+                  <p className="mt-2 max-w-md text-sm text-muted-foreground">
                     Answers quote your documents with numbered sources. If the answer isn’t in them, you’ll be told so.
                   </p>
                   {suggestions.length > 0 && (
-                    <div className="mx-auto mt-6 grid max-w-2xl gap-2 sm:grid-cols-2">
+                    <div className="mt-8 grid w-full max-w-2xl gap-2 sm:grid-cols-2">
                       {suggestions.map((s, i) => (
                         <button
                           key={i}
                           onClick={() => send(s)}
-                          className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-left text-sm text-stone-700 hover:border-indigo-300 hover:bg-indigo-50"
+                          className="flex items-start gap-2 rounded-xl border bg-card px-3.5 py-3 text-left text-sm shadow-xs transition-colors hover:border-primary/40 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                         >
+                          <SparklesIcon className="mt-0.5 size-3.5 shrink-0 text-primary" />
                           {s}
                         </button>
                       ))}
@@ -167,25 +189,31 @@ export function ChatView(p: Props) {
           {messages.map((m) =>
             m.role === "user" ? (
               <div key={m.id} className="flex justify-end">
-                <div className="max-w-[85%] whitespace-pre-wrap rounded-xl bg-indigo-600 px-4 py-2 text-[15px] text-white">{m.content}</div>
+                <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-2 text-[15px] whitespace-pre-wrap text-primary-foreground">{m.content}</div>
               </div>
             ) : (
-              <div key={m.id}>
-                <Answer message={m} activeCite={p.activeCite} onCite={(c) => p.onCite(c, m.id)} />
-              </div>
+              <Answer key={m.id} message={m} activeCite={p.activeCite} onCite={(c) => p.onCite(c, m.id)} />
             ),
           )}
 
           {streaming && (
-            <div className="rounded-xl border border-stone-200 bg-white px-4 py-3">
-              <p className="mb-1 flex items-center gap-2 text-xs text-stone-500">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-500" />
+            <div className="rounded-xl border bg-card px-4 py-3" aria-live="polite">
+              <p className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2Icon className="size-3.5 animate-spin text-primary" />
                 {streaming.status}
               </p>
-              {streaming.text && <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-stone-500">{streaming.text}</p>}
+              {streaming.text ? (
+                <p className="text-[15px] leading-relaxed whitespace-pre-wrap text-muted-foreground">{streaming.text}</p>
+              ) : (
+                <div className="space-y-2">
+                  <Skeleton className="h-3 w-11/12" />
+                  <Skeleton className="h-3 w-4/5" />
+                  <Skeleton className="h-3 w-2/3" />
+                </div>
+              )}
             </div>
           )}
-          {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          {error && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
           <div ref={bottomRef} />
         </div>
       </div>
@@ -195,35 +223,36 @@ export function ChatView(p: Props) {
           e.preventDefault();
           void send(input);
         }}
-        className="border-t border-stone-200 bg-white px-5 py-3"
+        className="shrink-0 px-3 pb-3 md:px-5"
       >
-        <div className="mx-auto flex max-w-3xl items-end gap-2">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void send(input);
-              }
-            }}
-            rows={1}
-            maxLength={4000}
-            placeholder={ready.length ? "Ask a question about your documents…" : "Upload a document to start asking questions"}
-            disabled={!!streaming}
-            className="max-h-40 min-h-[42px] flex-1 resize-none rounded-lg border border-stone-300 px-3 py-2 text-[15px] outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-stone-50"
-          />
-          <button
-            type="submit"
-            disabled={!input.trim() || !!streaming}
-            className="h-[42px] rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-          >
-            Ask
-          </button>
+        <div className="mx-auto max-w-3xl">
+          <div className="flex items-end gap-2 rounded-2xl border bg-card p-2 shadow-sm transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
+            <Textarea
+              ref={inputRef}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void send(input);
+                }
+              }}
+              rows={1}
+              maxLength={4000}
+              aria-label="Your question"
+              placeholder={canAsk ? "Ask a question about your documents…" : "Upload a document to start asking questions"}
+              disabled={!!streaming || !canAsk}
+              className="max-h-48 min-h-9 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-[15px] shadow-none focus-visible:ring-0 disabled:bg-transparent md:text-[15px] dark:bg-transparent dark:disabled:bg-transparent"
+            />
+            <Button type="submit" size="icon" className="size-9 shrink-0 rounded-xl" disabled={!input.trim() || !!streaming} aria-label="Ask">
+              {streaming ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
+            </Button>
+          </div>
+          <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">
+            Answers use only your documents. Always check the cited passages before acting on them.
+            <span className="hidden sm:inline"> · Enter to send, Shift+Enter for a new line</span>
+          </p>
         </div>
-        <p className="mx-auto mt-1.5 max-w-3xl text-[11px] text-stone-500">
-          Answers use only your documents. Always check the cited passages before acting on them.
-        </p>
       </form>
     </div>
   );
