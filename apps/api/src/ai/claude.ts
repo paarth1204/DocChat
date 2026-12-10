@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { config } from "../config.js";
-import { ANSWER_SYSTEM, NOT_FOUND, REWRITE_SYSTEM, SUMMARY_SYSTEM, TRANSCRIBE_PROMPT } from "./prompts.js";
+import { ANSWER_SYSTEM, NOT_FOUND, REWRITE_SYSTEM, SUMMARY_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_PROMPT } from "./prompts.js";
 
 export interface SourceForModel {
   /** Our chunk id; echoed back as the search result `source`. */
@@ -28,7 +28,15 @@ export interface Llm {
   transcribePage(pdfPage: Buffer): Promise<string>;
   summarize(excerpt: string, filename: string): Promise<{ summary: string; topics: string[]; suggestedQuestions: string[] }>;
   rewriteQuery(history: { role: "user" | "assistant"; text: string }[], question: string): Promise<string>;
+  /** A 2–6 word chat title from the first question (the user's own words, no document text). */
+  chatTitle(question: string): Promise<string>;
   answer(question: string, sources: SourceForModel[], onText: (delta: string) => void): Promise<ModelAnswer>;
+}
+
+/** Trims a model-written title; falls back to the question when it's empty or runs long. */
+function cleanTitle(raw: string, question: string): string {
+  const t = raw.trim().split("\n")[0]!.replace(/^["'“”‘’]+|["'“”‘’.?!:]+$/g, "").trim();
+  return t && t.length <= 60 ? t : question.slice(0, 60);
 }
 
 /** Server-side refusal fallbacks are only offered on these model families. */
@@ -96,6 +104,23 @@ class ClaudeLlm implements Llm {
     const p = r.parsed_output;
     if (!p) throw new Error("Summary could not be parsed");
     return { summary: p.summary, topics: p.topics.slice(0, 8), suggestedQuestions: p.suggestedQuestions.slice(0, 5) };
+  }
+
+  async chatTitle(question: string) {
+    const r = await this.client.messages.create({
+      model: config.LIGHT_MODEL,
+      max_tokens: 200,
+      system: TITLE_SYSTEM,
+      output_config: { effort: "low" },
+      messages: [{ role: "user", content: question.slice(0, 1000) }],
+    });
+    return cleanTitle(
+      r.content
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join(""),
+      question,
+    );
   }
 
   async rewriteQuery(history: { role: "user" | "assistant"; text: string }[], question: string) {
@@ -173,6 +198,9 @@ export class FakeLlm implements Llm {
   }
   async rewriteQuery(_h: unknown, q: string) {
     return q;
+  }
+  async chatTitle(question: string) {
+    return cleanTitle(question.split(/\s+/).slice(0, 6).join(" "), question);
   }
   async answer(question: string, sources: SourceForModel[], onText: (d: string) => void): Promise<ModelAnswer> {
     const qTokens = new Set(question.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []);

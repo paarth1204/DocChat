@@ -8,6 +8,7 @@ import { answerQuestion } from "../rag/answer.js";
 import { config } from "../config.js";
 import * as S from "./serialize.js";
 import { EmbeddingBusyError } from "../ai/embeddings.js";
+import { getLlm } from "../ai/claude.js";
 
 export const chatsRouter = Router();
 chatsRouter.use(requireAuth);
@@ -58,8 +59,16 @@ chatsRouter.post(
     const chat = await req.repo.getChat(toId(String(req.params.id)));
     const existing = await req.repo.listMessages(chat._id, 1);
     const userMsg = await req.repo.addMessage(chat._id, { role: "user", content });
-    if (existing.length === 0) await req.repo.touchChat(chat._id, content.slice(0, 80));
-    else await req.repo.touchChat(chat._id);
+    // First question: provisional title now, a short topic title once the light model replies
+    // (awaited before the response ends, so the client's chat-list refresh sees it).
+    let titled: Promise<void> = Promise.resolve();
+    if (existing.length === 0) {
+      await req.repo.touchChat(chat._id, content.slice(0, 80));
+      titled = getLlm()
+        .chatTitle(content)
+        .then((t) => req.repo.touchChat(chat._id, t))
+        .catch(() => undefined); // keep the provisional title
+    } else await req.repo.touchChat(chat._id);
 
     res.status(200);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -87,6 +96,7 @@ chatsRouter.post(
       });
       send("done", S.message(msg));
     } finally {
+      await titled;
       res.end();
     }
   }),

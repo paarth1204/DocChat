@@ -99,6 +99,8 @@ Each one traces back to something users told us.
 
 **6. "When I delete something, I expect it to be gone."** → Hard delete in one transaction: document, all versions, pages, chunks with their embeddings, and jobs, then the files. **Answers that cited the document are redacted too**, because an answer is content derived from the document. Deleting the account removes everything. `test/deletion.test.ts` checks every collection and the file on disk.
 
+**Chats per document, plus chats across documents.** Each document lists its own chats in the sidebar (any number; **+** starts one), and a separate "Across all documents" section holds chats that search everything, for questions that compare files. A chat about one document is deleted with that document; a chat across several just loses it from its scope. Chats get a short topic title from the light model, from the question only.
+
 **Other choices**
 - **Hybrid search (vector + BM25, RRF).** People ask about clause numbers, product codes, names and figures from tables, which embeddings blur. BM25 catches exact terms; vectors catch paraphrases.
 - **MongoDB Atlas for everything**, including vectors. One store means one transaction for deletes and version switches, and nothing to keep in sync. Atlas Local gives the same Search APIs in Docker.

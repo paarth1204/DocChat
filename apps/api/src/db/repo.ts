@@ -192,7 +192,13 @@ export function forUser(userId: ObjectId) {
             },
             { session },
           );
-          // Chats scoped to this document lose it from their scope.
+          // Chats about only this document go with it; multi-document chats lose it from their scope.
+          const ownChats = await c.chats.find({ userId: uid, documentIds: { $eq: [documentId] } }, { session, projection: { _id: 1 } }).toArray();
+          const ownChatIds = ownChats.map((x) => x._id);
+          if (ownChatIds.length) {
+            await c.messages.deleteMany({ userId: uid, chatId: { $in: ownChatIds } }, { session });
+            await c.chats.deleteMany({ userId: uid, _id: { $in: ownChatIds } }, { session });
+          }
           await c.chats.updateMany({ userId: uid, documentIds: documentId }, { $pull: { documentIds: documentId } }, { session });
         });
       } finally {

@@ -25,6 +25,9 @@ interface Props {
   title: string | null;
   /** Rendered at the left of the header (the mobile menu button). */
   headerStart?: React.ReactNode;
+  /** Scope of a new chat that hasn't been saved yet (null = all documents). */
+  draftScope: string[] | null;
+  onOpenDocument: (id: string) => void;
 }
 
 export function ChatView(p: Props) {
@@ -116,7 +119,8 @@ export function ChatView(p: Props) {
   }, [p.initialQuestion]);
 
   const ready = p.documents.filter((d) => d.current);
-  const scoped = chat?.documentIds ? p.documents.filter((d) => chat.documentIds!.includes(d.id)) : null;
+  const scopeIds = p.chatId ? (chat?.documentIds ?? null) : p.draftScope;
+  const scoped = scopeIds ? p.documents.filter((d) => scopeIds.includes(d.id)) : null;
   const suggestionSource = scoped ?? ready;
   const suggestions = suggestionSource.flatMap((d) => (d.current?.suggestedQuestions ?? []).slice(0, scoped ? 4 : 2)).slice(0, 4);
   const processing = p.documents.some((d) => !d.current && d.pending);
@@ -127,10 +131,19 @@ export function ChatView(p: Props) {
       <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-3 backdrop-blur md:px-5">
         {p.headerStart}
         <h1 className="min-w-0 truncate font-medium">{p.title ?? chat?.title ?? "New chat"}</h1>
-        <Badge variant="secondary" className="max-w-[45%] shrink-0 truncate">
-          {scoped?.length === 1 ? <FileTextIcon /> : <FilesIcon />}
-          <span className="truncate">{scoped ? (scoped.length === 1 ? scoped[0]!.title : `${scoped.length} documents`) : "All documents"}</span>
-        </Badge>
+        {scoped?.length === 1 ? (
+          <Badge asChild variant="secondary" className="max-w-[45%] shrink-0 truncate">
+            <button onClick={() => p.onOpenDocument(scoped[0]!.id)} title="Open document details" className="hover:bg-accent hover:text-accent-foreground">
+              <FileTextIcon />
+              <span className="truncate">{scoped[0]!.title}</span>
+            </button>
+          </Badge>
+        ) : (
+          <Badge variant="secondary" className="max-w-[45%] shrink-0 truncate">
+            <FilesIcon />
+            <span className="truncate">{scoped ? `${scoped.length} documents` : "All documents"}</span>
+          </Badge>
+        )}
       </header>
 
       <div className="flex-1 overflow-y-auto">

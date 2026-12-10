@@ -46,6 +46,8 @@ export function Workspace() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [initialQuestion, setInitialQuestion] = useState<string | null>(null);
+  /** Document a new chat will be about, until its first question creates it (null = all documents). */
+  const [draftDocId, setDraftDocId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const versionTarget = useRef<string | null>(null);
@@ -112,6 +114,15 @@ export function Workspace() {
       router.replace(id ? `/app?chat=${id}` : "/app");
     },
     [router],
+  );
+
+  /** Starts a new chat about one document, or across all documents. Saved on the first question. */
+  const newChat = useCallback(
+    (documentId: string | null) => {
+      setDraftDocId(documentId);
+      openChat(null);
+    },
+    [openChat],
   );
 
   async function createChat(documentIds: string[] | null): Promise<Chat> {
@@ -183,7 +194,7 @@ export function Workspace() {
       return;
     }
     setChats((x) => x.filter((y) => y.id !== c.id));
-    if (c.id === chatId) openChat(null);
+    if (c.id === chatId) newChat(null);
   }
 
   async function logout() {
@@ -201,8 +212,9 @@ export function Workspace() {
       chats={chats}
       uploads={uploads}
       chatId={chatId}
+      draftDocId={draftDocId}
       openDocId={drawerDocId}
-      onNewChat={() => openChat(null)}
+      onNewChat={newChat}
       onOpenChat={openChat}
       onDeleteChat={deleteChat}
       onOpenDoc={(id) => {
@@ -259,13 +271,15 @@ export function Workspace() {
           title={chats.find((c) => c.id === chatId)?.title ?? null}
           reloadToken={chatReload}
           documents={docs}
+          draftScope={draftDocId ? [draftDocId] : null}
+          onOpenDocument={(id) => setDrawerDocId(id)}
           headerStart={
             <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
               <MenuIcon />
             </Button>
           }
           ensureChat={async () => {
-            const c = await createChat(null);
+            const c = await createChat(draftDocId ? [draftDocId] : null);
             router.replace(`/app?chat=${c.id}`);
             return c;
           }}
@@ -304,10 +318,9 @@ export function Workspace() {
           onClose={() => setDrawerDocId(null)}
           onDelete={() => deleteDocument(drawerDoc)}
           onUploadVersion={() => pickFiles(drawerDoc.id)}
-          onAsk={async (question) => {
-            const c = await createChat([drawerDoc.id]);
+          onAsk={(question) => {
             setDrawerDocId(null);
-            openChat(c.id);
+            newChat(drawerDoc.id);
             if (question) setInitialQuestion(question);
           }}
         />

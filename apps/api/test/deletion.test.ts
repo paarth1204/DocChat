@@ -23,6 +23,22 @@ describe("hard delete", () => {
     fileKey = (await c.versions.findOne({ _id: new ObjectId(doc.versionId) }))!.fileKey!;
   });
 
+  it("deletes chats about only this document, and drops it from multi-document chats", async () => {
+    // Own user, so these extra documents can't answer the other tests' questions.
+    const u = await newUser(await setupApp(), `delete-chats-${Date.now()}@example.com`);
+    const other = await upload(u, { filename: "keeper.pdf", title: "Keeper Agreement" });
+    const victim = await upload(u, { filename: "victim.pdf", title: "Victim Agreement" });
+    const own = (await newChat(u, [victim.documentId])).body.chat.id as string;
+    const both = (await newChat(u, [victim.documentId, other.documentId])).body.chat.id as string;
+    expect((await u.delete(`/api/documents/${victim.documentId}`).set("x-docchat", "1")).status).toBe(200);
+    const c = await collections();
+    expect(await c.chats.countDocuments({ _id: new ObjectId(own) })).toBe(0);
+    expect(await c.messages.countDocuments({ chatId: new ObjectId(own) })).toBe(0);
+    const kept = await c.chats.findOne({ _id: new ObjectId(both) });
+    expect(kept?.documentIds?.map(String)).toEqual([other.documentId]);
+    expect((await u.get(`/api/chats/${own}`)).status).toBe(404);
+  });
+
   it("removes the file, versions, pages, chunks and jobs, and redacts derived answers", async () => {
     const r = await user.delete(`/api/documents/${doc.documentId}`).set("x-docchat", "1");
     expect(r.status).toBe(200);

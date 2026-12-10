@@ -19,7 +19,7 @@ function FileGlyph({ filename }: { filename?: string }) {
   );
 }
 
-export function StatusPill({ doc }: { doc: DocumentItem }) {
+export function StatusPill({ doc, chatCount }: { doc: DocumentItem; chatCount?: number }) {
   const cur = doc.current;
   const pend = doc.pending;
   if (pend && isProcessing(pend)) {
@@ -44,25 +44,26 @@ export function StatusPill({ doc }: { doc: DocumentItem }) {
         v{cur.n}
         {cur.pageCount && cur.mime === "application/pdf" ? ` · ${cur.pageCount} pages` : ""}
         {warn ? " · see notes" : ""}
+        {chatCount ? ` · ${chatCount} chat${chatCount === 1 ? "" : "s"}` : ""}
       </span>
     );
   }
   return <span className="text-[11px] text-muted-foreground">Queued</span>;
 }
 
-export function DocumentRow({ doc, active, onOpen }: { doc: DocumentItem; active?: boolean; onOpen: () => void }) {
+export function DocumentRow({ doc, active, onOpen, chatCount }: { doc: DocumentItem; active?: boolean; onOpen: () => void; chatCount?: number }) {
   return (
     <button
       onClick={onOpen}
       className={cn(
-        "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none",
+        "flex w-full items-center gap-2.5 rounded-lg py-1.5 pr-8 pl-1.5 text-left transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none",
         active && "bg-sidebar-accent",
       )}
     >
       <FileGlyph filename={(doc.current ?? doc.pending)?.filename} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{doc.title}</span>
-        <StatusPill doc={doc} />
+        <StatusPill doc={doc} chatCount={chatCount} />
       </span>
     </button>
   );
