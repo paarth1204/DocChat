@@ -4,6 +4,9 @@ services:
   mongo:
     image: mongodb/mongodb-atlas-local:8.0
     # Atlas Local = MongoDB + Atlas Search/Vector Search (mongot), same APIs as Atlas.
+    # A fixed hostname is required: the replica-set config stored in the volume refers
+    # to it, and a random container hostname breaks the second `docker compose up`.
+    hostname: mongodb
     ports:
       - "27017:27017"
     volumes:

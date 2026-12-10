@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { del, get, head, put } from "@vercel/blob";
-import { config } from "../config.js";
+import { config, onVercel } from "../config.js";
 
 /**
  * Original uploaded files. Keys are always `u/<userId>/<uuid>/<filename>` so ownership
@@ -91,7 +91,12 @@ class BlobStore implements FileStore {
 
 let store: FileStore | null = null;
 export function fileStore(): FileStore {
-  if (!store) store = config.BLOB_READ_WRITE_TOKEN ? new BlobStore() : new LocalStore();
+  if (!store) {
+    if (onVercel && !config.BLOB_READ_WRITE_TOKEN) {
+      throw new Error("BLOB_READ_WRITE_TOKEN is required on Vercel (connect a private Blob store to the API project).");
+    }
+    store = config.BLOB_READ_WRITE_TOKEN ? new BlobStore() : new LocalStore();
+  }
   return store;
 }
 
