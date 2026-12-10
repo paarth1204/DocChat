@@ -30,7 +30,9 @@ documentsRouter.get(
   h<AuthedRequest>(async (req, res) => {
     // Self-healing: anything stuck (lost serverless hand-off, restart) gets re-kicked.
     await kickStaleJobs(req.user.id);
-    const list = await req.repo.listDocuments();
+    const projectId = toId(z.string().min(1).parse(req.query.projectId ?? ""));
+    await req.repo.getProject(projectId);
+    const list = await req.repo.listDocuments(projectId);
     res.json({ documents: list.map((d) => S.document(d.doc, d.current, d.pending)) });
   }),
 );
@@ -48,7 +50,20 @@ documentsRouter.get(
   }),
 );
 
-async function register(repo: UserRepo, f: { fileKey: string; filename: string; mime: string; size: number; documentId?: string }) {
+/**
+ * Checks, before any file is written, that the upload has a valid target: a project of this
+ * user for a new document, or a document of this user for a new version.
+ */
+async function checkTarget(repo: UserRepo, t: { projectId?: string; documentId?: string }) {
+  if (t.documentId) await repo.getDocument(toId(t.documentId));
+  else if (t.projectId) await repo.getProject(toId(t.projectId));
+  else throw new HttpError(400, "Choose a project to upload to.");
+}
+
+async function register(
+  repo: UserRepo,
+  f: { fileKey: string; filename: string; mime: string; size: number; documentId?: string; projectId?: string },
+) {
   const kind = kindFor(f.mime, f.filename);
   if (!kind) throw new HttpError(415, "Unsupported file type. Upload PDF, DOCX, TXT or Markdown.");
   if (f.size > config.MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `Files can be up to ${config.MAX_UPLOAD_MB} MB.`);
@@ -60,7 +75,10 @@ async function register(repo: UserRepo, f: { fileKey: string; filename: string; 
         ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         : "text/plain";
   const file = { fileKey: f.fileKey, filename: f.filename.slice(0, 200), mime, size: f.size };
-  const r = f.documentId ? await repo.addVersion(toId(f.documentId), file) : await repo.createDocument(titleFrom(f.filename), file);
+  const r = f.documentId
+    ? await repo.addVersion(toId(f.documentId), file)
+    : await repo.createDocument(toId(f.projectId!), titleFrom(f.filename), file);
+  await repo.touchProject(r.doc.projectId);
   kickJob(r.job._id);
   return { documentId: r.doc._id.toHexString(), versionId: r.version._id.toHexString(), versionN: r.version.n };
 }
@@ -82,13 +100,15 @@ documentsRouter.post(
     const f = (req as Request & { file?: Express.Multer.File }).file;
     if (!f) throw new HttpError(400, "No file received.");
     const filename = Buffer.from(f.originalname, "latin1").toString("utf8");
-    const documentId = typeof req.body?.documentId === "string" && req.body.documentId ? req.body.documentId : undefined;
+    const field = (k: string) => (typeof req.body?.[k] === "string" && req.body[k] ? (req.body[k] as string) : undefined);
+    const documentId = field("documentId");
+    const projectId = field("projectId");
     if (!kindFor(f.mimetype, filename)) throw new HttpError(415, "Unsupported file type. Upload PDF, DOCX, TXT or Markdown.");
-    if (documentId) await req.repo.getDocument(toId(documentId)); // ownership check before writing anything
+    await checkTarget(req.repo, { projectId, documentId }); // ownership check before writing anything
     const key = newFileKey(req.user.id.toHexString(), filename);
     await fileStore().put(key, f.buffer, f.mimetype);
     try {
-      res.status(201).json(await register(req.repo, { fileKey: key, filename, mime: f.mimetype, size: f.size, documentId }));
+      res.status(201).json(await register(req.repo, { fileKey: key, filename, mime: f.mimetype, size: f.size, documentId, projectId }));
     } catch (err) {
       await deleteFilesQuietly([key]);
       throw err;
@@ -140,12 +160,17 @@ documentsRouter.post(
   uploadLimit,
   h<AuthedRequest>(async (req, res) => {
     const body = z
-      .object({ fileKey: z.string().min(1), filename: z.string().min(1).max(300), documentId: z.string().optional() })
+      .object({
+        fileKey: z.string().min(1),
+        filename: z.string().min(1).max(300),
+        documentId: z.string().optional(),
+        projectId: z.string().optional(),
+      })
       .parse(req.body);
     if (!keyBelongsTo(body.fileKey, req.user.id.toHexString())) throw new HttpError(403, "Invalid file.");
     const st = await fileStore().stat(body.fileKey);
     if (!st) throw new HttpError(400, "Upload not found. Please try again.");
-    if (body.documentId) await req.repo.getDocument(toId(body.documentId));
+    await checkTarget(req.repo, body);
     res.status(201).json(await register(req.repo, { ...body, mime: st.mime, size: st.size }));
   }),
 );

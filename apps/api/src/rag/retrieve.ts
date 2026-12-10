@@ -23,8 +23,8 @@ const RRF_K = 60;
  * (clause numbers, product codes, names, figures from tables) that embeddings blur.
  * Fused with Reciprocal Rank Fusion, then re-read authoritatively.
  */
-export async function retrieve(repo: UserRepo, query: string, scope: ObjectId[] | null): Promise<RetrievalResult> {
-  const versionIds = await repo.activeVersionIds(scope);
+export async function retrieve(repo: UserRepo, query: string, projectId: ObjectId): Promise<RetrievalResult> {
+  const versionIds = await repo.activeVersionIds(projectId);
   if (versionIds.length === 0) return { reason: "no_documents", results: [] };
 
   const [queryVector] = await getEmbedder().embed([query], "query");

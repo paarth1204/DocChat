@@ -34,8 +34,18 @@ export interface Version {
   supersededAt: string | null;
 }
 
+export interface Project {
+  id: string;
+  name: string;
+  documents: number;
+  chats: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DocumentItem {
   id: string;
+  projectId: string;
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -46,7 +56,7 @@ export interface DocumentItem {
 export interface Chat {
   id: string;
   title: string;
-  documentIds: string[] | null;
+  projectId: string;
   createdAt: string;
   updatedAt: string;
 }

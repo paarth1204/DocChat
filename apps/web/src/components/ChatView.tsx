@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpIcon, FileTextIcon, FilesIcon, Loader2Icon, MessagesSquareIcon, SparklesIcon, UploadIcon } from "lucide-react";
+import { ArrowUpIcon, FolderIcon, Loader2Icon, MessagesSquareIcon, SparklesIcon, UploadIcon } from "lucide-react";
 import { api, ApiError, askStream, type Chat, type Citation, type DocumentItem, type Message } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,9 +25,8 @@ interface Props {
   title: string | null;
   /** Rendered at the left of the header (the mobile menu button). */
   headerStart?: React.ReactNode;
-  /** Scope of a new chat that hasn't been saved yet (null = all documents). */
-  draftScope: string[] | null;
-  onOpenDocument: (id: string) => void;
+  /** The project this chat searches. */
+  projectName: string;
 }
 
 export function ChatView(p: Props) {
@@ -119,10 +118,7 @@ export function ChatView(p: Props) {
   }, [p.initialQuestion]);
 
   const ready = p.documents.filter((d) => d.current);
-  const scopeIds = p.chatId ? (chat?.documentIds ?? null) : p.draftScope;
-  const scoped = scopeIds ? p.documents.filter((d) => scopeIds.includes(d.id)) : null;
-  const suggestionSource = scoped ?? ready;
-  const suggestions = suggestionSource.flatMap((d) => (d.current?.suggestedQuestions ?? []).slice(0, scoped ? 4 : 2)).slice(0, 4);
+  const suggestions = ready.flatMap((d) => (d.current?.suggestedQuestions ?? []).slice(0, ready.length === 1 ? 4 : 2)).slice(0, 4);
   const processing = p.documents.some((d) => !d.current && d.pending);
   const canAsk = ready.length > 0;
 
@@ -131,19 +127,11 @@ export function ChatView(p: Props) {
       <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-3 backdrop-blur md:px-5">
         {p.headerStart}
         <h1 className="min-w-0 truncate font-medium">{p.title ?? chat?.title ?? "New chat"}</h1>
-        {scoped?.length === 1 ? (
-          <Badge asChild variant="secondary" className="max-w-[45%] shrink-0 truncate">
-            <button onClick={() => p.onOpenDocument(scoped[0]!.id)} title="Open document details" className="hover:bg-accent hover:text-accent-foreground">
-              <FileTextIcon />
-              <span className="truncate">{scoped[0]!.title}</span>
-            </button>
-          </Badge>
-        ) : (
-          <Badge variant="secondary" className="max-w-[45%] shrink-0 truncate">
-            <FilesIcon />
-            <span className="truncate">{scoped ? `${scoped.length} documents` : "All documents"}</span>
-          </Badge>
-        )}
+        <Badge variant="secondary" className="max-w-[45%] shrink-0 truncate" title={`Searches the ${ready.length} ready file${ready.length === 1 ? "" : "s"} in this project`}>
+          <FolderIcon />
+          <span className="truncate">{p.projectName}</span>
+          <span className="text-muted-foreground tabular-nums">· {ready.length}</span>
+        </Badge>
       </header>
 
       <div className="flex-1 overflow-y-auto">
@@ -162,23 +150,23 @@ export function ChatView(p: Props) {
               </span>
               {!canAsk ? (
                 <>
-                  <h2 className="text-lg font-semibold">{processing ? "Your documents are being processed" : "Start by uploading a document"}</h2>
+                  <h2 className="text-lg font-semibold">{processing ? "Your files are being processed" : `Add files to “${p.projectName}”`}</h2>
                   <p className="mt-2 max-w-md text-sm text-muted-foreground">
                     {processing
                       ? "Long PDFs with tables can take a minute. You can ask questions as soon as a document is ready."
-                      : "PDF, Word, text or Markdown. Answers come only from your documents, and every answer shows the passage it came from."}
+                      : "PDF, Word, text or Markdown. Chats in this project answer only from its files, and every answer shows the passage it came from."}
                   </p>
                   {!processing && (
                     <Button className="mt-5" size="lg" onClick={p.onUploadClick}>
-                      <UploadIcon /> Upload documents
+                      <UploadIcon /> Upload files
                     </Button>
                   )}
                 </>
               ) : (
                 <>
-                  <h2 className="text-lg font-semibold">Ask about {scoped?.length === 1 ? `“${scoped[0]!.title}”` : "your documents"}</h2>
+                  <h2 className="text-lg font-semibold">Ask about the files in “{p.projectName}”</h2>
                   <p className="mt-2 max-w-md text-sm text-muted-foreground">
-                    Answers quote your documents with numbered sources. If the answer isn’t in them, you’ll be told so.
+                    Answers quote this project’s files with numbered sources. If the answer isn’t in them, you’ll be told so.
                   </p>
                   {suggestions.length > 0 && (
                     <div className="mt-8 grid w-full max-w-2xl gap-2 sm:grid-cols-2">
@@ -253,7 +241,7 @@ export function ChatView(p: Props) {
               rows={1}
               maxLength={4000}
               aria-label="Your question"
-              placeholder={canAsk ? "Ask a question about your documents…" : "Upload a document to start asking questions"}
+              placeholder={canAsk ? `Ask about the files in ${p.projectName}…` : "Upload a file to this project to start asking questions"}
               disabled={!!streaming || !canAsk}
               className="max-h-48 min-h-9 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-[15px] shadow-none focus-visible:ring-0 disabled:bg-transparent md:text-[15px] dark:bg-transparent dark:disabled:bg-transparent"
             />
@@ -262,7 +250,7 @@ export function ChatView(p: Props) {
             </Button>
           </div>
           <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">
-            Answers use only your documents. Always check the cited passages before acting on them.
+            Answers use only this project’s files. Always check the cited passages before acting on them.
             <span className="hidden sm:inline"> · Enter to send, Shift+Enter for a new line</span>
           </p>
         </div>

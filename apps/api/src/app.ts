@@ -9,6 +9,7 @@ import { getEmbedder } from "./ai/embeddings.js";
 import { authRouter } from "./auth/routes.js";
 import { documentsRouter } from "./routes/documents.js";
 import { chatsRouter } from "./routes/chats.js";
+import { projectsRouter } from "./routes/projects.js";
 import { errorHandler, h, requireAppHeader } from "./lib/http.js";
 import { kickJob } from "./ingest/runner.js";
 
@@ -33,6 +34,7 @@ export function createApp() {
   app.use("/api/auth", authRouter);
   app.use("/api", documentsRouter);
   app.use("/api/chats", chatsRouter);
+  app.use("/api/projects", projectsRouter);
 
   // Serverless continuation of a long ingestion job (see ingest/runner.ts).
   app.post(

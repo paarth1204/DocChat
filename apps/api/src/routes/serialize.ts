@@ -1,4 +1,8 @@
-import type { ChatDoc, DocumentDoc, MessageDoc, VersionDoc } from "../db/types.js";
+import type { ChatDoc, DocumentDoc, MessageDoc, ProjectDoc, VersionDoc } from "../db/types.js";
+
+export function project(p: ProjectDoc, documents: number, chats: number) {
+  return { id: p._id.toHexString(), name: p.name, documents, chats, createdAt: p.createdAt, updatedAt: p.updatedAt };
+}
 
 export function version(v: VersionDoc) {
   return {
@@ -25,6 +29,7 @@ export function version(v: VersionDoc) {
 export function document(d: DocumentDoc, current: VersionDoc | null, pending: VersionDoc | null) {
   return {
     id: d._id.toHexString(),
+    projectId: d.projectId.toHexString(),
     title: d.title,
     createdAt: d.createdAt,
     updatedAt: d.updatedAt,
@@ -37,7 +42,7 @@ export function chat(c: ChatDoc) {
   return {
     id: c._id.toHexString(),
     title: c.title,
-    documentIds: c.documentIds?.map((i) => i.toHexString()) ?? null,
+    projectId: c.projectId.toHexString(),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
   };

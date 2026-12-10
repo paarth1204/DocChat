@@ -2,6 +2,8 @@
  * User-scoped data access. THE privacy boundary of the app.
  *
  * Rules (enforced by review + tests/isolation.test.ts):
+ *  - Projects partition a user's content: documents and chats each belong to one project,
+ *    and a chat only ever retrieves from its own project's documents.
  *  - Every function here is reached through `forUser(userId)`; `userId` is captured once
  *    and added to EVERY filter, insert, search pre-filter and authoritative re-fetch.
  *  - Nothing outside this file (and auth/) touches content collections directly.
@@ -21,6 +23,7 @@ import type {
   MessageDoc,
   MessageOutcome,
   PageDoc,
+  ProjectDoc,
   VersionDoc,
   VersionStatus,
 } from "./types.js";
@@ -94,12 +97,105 @@ export function forUser(userId: ObjectId) {
   return {
     userId: uid,
 
-    // ---------------------------------------------------------------- documents
-    async listDocuments() {
+    // ---------------------------------------------------------------- projects
+    /**
+     * The user's projects, newest activity first. Every user has at least one: the first
+     * call creates "My documents" and files any documents and chats from before projects
+     * existed into it.
+     */
+    async listProjects() {
       const c = await collections();
-      const docs = await c.documents.find({ userId: uid }).sort({ updatedAt: -1 }).toArray();
+      let projects = await c.projects.find({ userId: uid }).sort({ updatedAt: -1 }).toArray();
+      if (projects.length === 0) {
+        const now = new Date();
+        const p: ProjectDoc = { _id: new ObjectId(), userId: uid, name: "My documents", createdAt: now, updatedAt: now };
+        await c.projects.insertOne(p);
+        projects = [p];
+      }
+      const home = projects[projects.length - 1]!._id; // oldest
+      await c.documents.updateMany({ userId: uid, projectId: { $exists: false } }, { $set: { projectId: home } });
+      await c.chats.updateMany({ userId: uid, projectId: { $exists: false } }, { $set: { projectId: home }, $unset: { documentIds: "" } });
+      const [docCounts, chatCounts] = await Promise.all([
+        c.documents.aggregate<{ _id: ObjectId; n: number }>([{ $match: { userId: uid } }, { $group: { _id: "$projectId", n: { $sum: 1 } } }]).toArray(),
+        c.chats.aggregate<{ _id: ObjectId; n: number }>([{ $match: { userId: uid } }, { $group: { _id: "$projectId", n: { $sum: 1 } } }]).toArray(),
+      ]);
+      const count = (rows: { _id: ObjectId; n: number }[], id: ObjectId) => rows.find((r) => r._id?.equals(id))?.n ?? 0;
+      return projects.map((p) => ({ project: p, documents: count(docCounts, p._id), chats: count(chatCounts, p._id) }));
+    },
+
+    async getProject(projectId: ObjectId) {
+      const c = await collections();
+      const p = await c.projects.findOne({ _id: projectId, userId: uid });
+      if (!p) throw new NotFound("Project not found");
+      return p;
+    },
+
+    async createProject(name: string) {
+      const c = await collections();
+      const now = new Date();
+      const p: ProjectDoc = { _id: new ObjectId(), userId: uid, name, createdAt: now, updatedAt: now };
+      await c.projects.insertOne(p);
+      return p;
+    },
+
+    async renameProject(projectId: ObjectId, name: string) {
+      const c = await collections();
+      const r = await c.projects.updateOne({ _id: projectId, userId: uid }, { $set: { name, updatedAt: new Date() } });
+      if (r.matchedCount === 0) throw new NotFound("Project not found");
+    },
+
+    async touchProject(projectId: ObjectId) {
+      const c = await collections();
+      await c.projects.updateOne({ _id: projectId, userId: uid }, { $set: { updatedAt: new Date() } });
+    },
+
+    /**
+     * Hard delete of a project and everything in it, in one transaction: its documents
+     * (versions, pages, chunks, jobs), its chats and their messages. Returns file keys to
+     * remove from storage once the transaction has committed.
+     */
+    async deleteProject(projectId: ObjectId): Promise<string[]> {
+      const c = await collections();
+      const client = await mongoClient();
+      const session = client.startSession();
+      let fileKeys: string[] = [];
+      try {
+        await session.withTransaction(async () => {
+          const p = await c.projects.findOne({ _id: projectId, userId: uid }, { session });
+          if (!p) throw new NotFound("Project not found");
+          const docIds = (await c.documents.find({ userId: uid, projectId }, { session, projection: { _id: 1 } }).toArray()).map((d) => d._id);
+          const versions = await c.versions.find({ userId: uid, documentId: { $in: docIds } }, { session }).toArray();
+          fileKeys = versions.map((v) => v.fileKey).filter((k): k is string => !!k);
+          const versionIds = versions.map((v) => v._id);
+          const chatIds = (await c.chats.find({ userId: uid, projectId }, { session, projection: { _id: 1 } }).toArray()).map((x) => x._id);
+          await c.chunks.deleteMany({ userId: uid, documentId: { $in: docIds } }, { session });
+          await c.pages.deleteMany({ userId: uid, versionId: { $in: versionIds } }, { session });
+          await c.jobs.deleteMany({ userId: uid, documentId: { $in: docIds } }, { session });
+          await c.versions.deleteMany({ userId: uid, documentId: { $in: docIds } }, { session });
+          await c.documents.deleteMany({ userId: uid, projectId }, { session });
+          await c.messages.deleteMany({ userId: uid, chatId: { $in: chatIds } }, { session });
+          await c.chats.deleteMany({ userId: uid, projectId }, { session });
+          // Chats only search their own project, so no other answer should cite these
+          // documents; redact defensively in case one does.
+          await c.messages.updateMany(
+            { userId: uid, sourceDocumentIds: { $in: docIds } },
+            { $set: { content: "", blocks: [], citations: [], outcome: "redacted" satisfies MessageOutcome } },
+            { session },
+          );
+          await c.projects.deleteOne({ _id: projectId, userId: uid }, { session });
+        });
+      } finally {
+        await session.endSession();
+      }
+      return fileKeys;
+    },
+
+    // ---------------------------------------------------------------- documents
+    async listDocuments(projectId: ObjectId) {
+      const c = await collections();
+      const docs = await c.documents.find({ userId: uid, projectId }).sort({ updatedAt: -1 }).toArray();
       const versions = await c.versions
-        .find({ userId: uid, status: { $ne: "superseded" } })
+        .find({ userId: uid, documentId: { $in: docs.map((d) => d._id) }, status: { $ne: "superseded" } })
         .sort({ n: -1 })
         .toArray();
       return docs.map((d) => ({
@@ -121,15 +217,11 @@ export function forUser(userId: ObjectId) {
       return { doc, versions };
     },
 
-    async findDocumentsByTitle(title: string) {
+    async createDocument(projectId: ObjectId, title: string, file: NewFile) {
       const c = await collections();
-      return c.documents.find({ userId: uid, title }).toArray();
-    },
-
-    async createDocument(title: string, file: NewFile) {
-      const c = await collections();
+      if (!(await c.projects.findOne({ _id: projectId, userId: uid }, { projection: { _id: 1 } }))) throw new NotFound("Project not found");
       const now = new Date();
-      const doc: DocumentDoc = { _id: new ObjectId(), userId: uid, title, currentVersionId: null, createdAt: now, updatedAt: now };
+      const doc: DocumentDoc = { _id: new ObjectId(), userId: uid, projectId, title, currentVersionId: null, createdAt: now, updatedAt: now };
       const version = newVersion(uid, doc._id, 1, file);
       const job = newJob(version);
       await c.documents.insertOne(doc);
@@ -192,14 +284,6 @@ export function forUser(userId: ObjectId) {
             },
             { session },
           );
-          // Chats about only this document go with it; multi-document chats lose it from their scope.
-          const ownChats = await c.chats.find({ userId: uid, documentIds: { $eq: [documentId] } }, { session, projection: { _id: 1 } }).toArray();
-          const ownChatIds = ownChats.map((x) => x._id);
-          if (ownChatIds.length) {
-            await c.messages.deleteMany({ userId: uid, chatId: { $in: ownChatIds } }, { session });
-            await c.chats.deleteMany({ userId: uid, _id: { $in: ownChatIds } }, { session });
-          }
-          await c.chats.updateMany({ userId: uid, documentIds: documentId }, { $pull: { documentIds: documentId } }, { session });
         });
       } finally {
         await session.endSession();
@@ -339,11 +423,10 @@ export function forUser(userId: ObjectId) {
     },
 
     // ---------------------------------------------------------------- retrieval
-    /** Version ids retrieval may read: each document's current version, optionally scoped. */
-    async activeVersionIds(scopeDocumentIds: ObjectId[] | null): Promise<ObjectId[]> {
+    /** Version ids retrieval may read: the current version of each document in the project. */
+    async activeVersionIds(projectId: ObjectId): Promise<ObjectId[]> {
       const c = await collections();
-      const filter: Document = { userId: uid, currentVersionId: { $ne: null } };
-      if (scopeDocumentIds) filter._id = { $in: scopeDocumentIds };
+      const filter: Document = { userId: uid, projectId, currentVersionId: { $ne: null } };
       const docs = await c.documents.find(filter, { projection: { currentVersionId: 1 } }).toArray();
       return docs.map((d) => d.currentVersionId!).filter(Boolean);
     },
@@ -417,19 +500,16 @@ export function forUser(userId: ObjectId) {
     },
 
     // ---------------------------------------------------------------- chats
-    async listChats() {
+    async listChats(projectId: ObjectId) {
       const c = await collections();
-      return c.chats.find({ userId: uid }).sort({ updatedAt: -1 }).limit(200).toArray();
+      return c.chats.find({ userId: uid, projectId }).sort({ updatedAt: -1 }).limit(200).toArray();
     },
 
-    async createChat(title: string, documentIds: ObjectId[] | null) {
+    async createChat(title: string, projectId: ObjectId) {
       const c = await collections();
-      if (documentIds) {
-        const owned = await c.documents.countDocuments({ userId: uid, _id: { $in: documentIds } });
-        if (owned !== documentIds.length) throw new NotFound("Document not found");
-      }
+      if (!(await c.projects.findOne({ _id: projectId, userId: uid }, { projection: { _id: 1 } }))) throw new NotFound("Project not found");
       const now = new Date();
-      const chat: ChatDoc = { _id: new ObjectId(), userId: uid, title, documentIds, createdAt: now, updatedAt: now };
+      const chat: ChatDoc = { _id: new ObjectId(), userId: uid, projectId, title, createdAt: now, updatedAt: now };
       await c.chats.insertOne(chat);
       return chat;
     },
@@ -483,6 +563,7 @@ export function forUser(userId: ObjectId) {
         c.documents.deleteMany({ userId: uid }),
         c.messages.deleteMany({ userId: uid }),
         c.chats.deleteMany({ userId: uid }),
+        c.projects.deleteMany({ userId: uid }),
         c.sessions.deleteMany({ userId: uid }),
       ]);
       await c.users.deleteOne({ _id: uid });

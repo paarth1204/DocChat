@@ -16,16 +16,17 @@ chatsRouter.use(requireAuth);
 chatsRouter.get(
   "/",
   h<AuthedRequest>(async (req, res) => {
-    res.json({ chats: (await req.repo.listChats()).map(S.chat) });
+    const projectId = toId(z.string().min(1).parse(req.query.projectId ?? ""));
+    await req.repo.getProject(projectId);
+    res.json({ chats: (await req.repo.listChats(projectId)).map(S.chat) });
   }),
 );
 
 chatsRouter.post(
   "/",
   h<AuthedRequest>(async (req, res) => {
-    const body = z.object({ documentIds: z.array(z.string()).max(50).nullable().optional() }).parse(req.body ?? {});
-    const ids = body.documentIds?.length ? body.documentIds.map(toId) : null;
-    const chat = await req.repo.createChat("New chat", ids);
+    const { projectId } = z.object({ projectId: z.string().min(1, "Choose a project for this chat.") }).parse(req.body ?? {});
+    const chat = await req.repo.createChat("New chat", toId(projectId));
     res.status(201).json({ chat: S.chat(chat) });
   }),
 );
@@ -69,6 +70,7 @@ chatsRouter.post(
         .then((t) => req.repo.touchChat(chat._id, t))
         .catch(() => undefined); // keep the provisional title
     } else await req.repo.touchChat(chat._id);
+    await req.repo.touchProject(chat.projectId);
 
     res.status(200);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");

@@ -15,9 +15,19 @@ export interface SessionDoc {
   expiresAt: Date;
 }
 
+/** A user's workspace: its documents, and chats that search only those documents. */
+export interface ProjectDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  name: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface DocumentDoc {
   _id: ObjectId;
   userId: ObjectId;
+  projectId: ObjectId;
   title: string;
   /** The only version retrieval may read from. Null until the first version is ready. */
   currentVersionId: ObjectId | null;
@@ -107,8 +117,8 @@ export interface ChatDoc {
   _id: ObjectId;
   userId: ObjectId;
   title: string;
-  /** Null = all documents. Otherwise retrieval is limited to these documents. */
-  documentIds: ObjectId[] | null;
+  /** Retrieval reads only this project's documents. */
+  projectId: ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }

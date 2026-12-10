@@ -38,14 +38,12 @@ export async function answerQuestion(
     .map((m) => ({ role: m.role, text: m.content }));
   const standalone = await llm.rewriteQuery(history, question).catch(() => question);
 
-  const { reason, results } = await retrieve(repo, standalone, chat.documentIds);
+  const { reason, results } = await retrieve(repo, standalone, chat.projectId);
 
   if (reason !== "ok") {
     const content =
       reason === "no_documents"
-        ? chat.documentIds
-          ? "The documents in this chat aren't ready yet (or were deleted). Wait for processing to finish, or start a chat across all documents."
-          : "You don't have any processed documents yet. Upload a document and wait until it shows Ready."
+        ? "This project has no processed documents yet. Upload a file to this project and wait until it shows Ready."
         : `${NOT_FOUND} Nothing in your documents closely matches this question. Try different wording, or check that the right document is uploaded.`;
     emit({ type: "delta", text: content });
     return repo.addMessage(chat._id, { role: "assistant", content, outcome: "not_found", blocks: [{ text: content, cites: [] }], citations: [] });

@@ -5,7 +5,7 @@ Chat-with-your-documents app. TypeScript monorepo: `apps/api` (Express 5, MongoD
 ## Non-negotiables (these come from user research; do not trade them away)
 1. **Privacy boundary.** All content access goes through `apps/api/src/db/repo.ts` → `forUser(userId)`. Never query `documents/versions/pages/chunks/chats/messages` directly anywhere else. Every filter, search pre-filter and re-fetch includes `userId`. If you add a query, add a cross-user case to `test/isolation.test.ts`.
 2. **No citation, no claim.** Answers come only from retrieved chunks passed as `search_result` blocks with citations on. An answer with zero citations is stored as `not_found`, never shown as an answer. Don't add "general knowledge" fallbacks.
-3. **Only the current version answers.** Retrieval reads `activeVersionIds()`. Search index hits are candidates only; `fetchChunks()` re-reads authoritatively (Atlas Search is eventually consistent).
+3. **Only the current version answers, and only from the chat's project.** Retrieval reads `activeVersionIds(projectId)`. Search index hits are candidates only; `fetchChunks()` re-reads authoritatively (Atlas Search is eventually consistent).
 4. **Delete means gone.** Hard delete in a transaction + file removal + redaction of answers that cited the document. No soft delete flags.
 5. **Document text is untrusted data.** Never log it, never put it in error messages, never let it act as instructions (see `ai/prompts.ts`).
 

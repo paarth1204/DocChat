@@ -16,7 +16,8 @@ const safeName = (n: string) => n.replace(/[^\w.\- ()]+/g, "_").slice(0, 120) ||
 export async function uploadFile(
   cfg: AppConfig,
   file: File,
-  documentId: string | undefined,
+  /** A new version of this document, or else a new document in `projectId`. */
+  target: { documentId?: string; projectId: string },
   onProgress: (pct: number) => void,
 ): Promise<UploadResult> {
   if (file.size > cfg.maxUploadMb * 1024 * 1024) {
@@ -33,12 +34,13 @@ export async function uploadFile(
       multipart: file.size > 8 * 1024 * 1024,
       onUploadProgress: (e) => onProgress(e.percentage),
     });
-    return api<UploadResult>("/documents", { method: "POST", json: { fileKey: blob.pathname, filename: file.name, documentId } });
+    return api<UploadResult>("/documents", { method: "POST", json: { fileKey: blob.pathname, filename: file.name, ...target } });
   }
 
   return new Promise<UploadResult>((resolve, reject) => {
     const form = new FormData();
-    if (documentId) form.append("documentId", documentId);
+    if (target.documentId) form.append("documentId", target.documentId);
+    else form.append("projectId", target.projectId);
     form.append("file", file, file.name);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/uploads/direct");

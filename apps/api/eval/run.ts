@@ -47,11 +47,16 @@ for (let attempt = 1; ; attempt++) {
 await waitForSearchIndexes();
 const agent = request.agent(app);
 await agent.post("/api/auth/signup").set("x-docchat", "1").send({ email: `eval-${Date.now()}@example.test`, password: "eval-password-123" });
+const projectId = ((await agent.get("/api/projects")).body.projects as { id: string }[])[0]!.id;
 
 for (const d of spec.documents) {
   const bytes = d.generate === "samplePdf" ? await makeSamplePdf({ monthlyFee: "$49" }) : readFileSync(path.join(here, "fixtures", d.file));
   const type = d.file.endsWith(".pdf") ? "application/pdf" : "text/markdown";
-  const r = await agent.post("/api/uploads/direct").set("x-docchat", "1").attach("file", bytes, { filename: d.file, contentType: type });
+  const r = await agent
+    .post("/api/uploads/direct")
+    .set("x-docchat", "1")
+    .field("projectId", projectId)
+    .attach("file", bytes, { filename: d.file, contentType: type });
   if (r.status !== 201) throw new Error(`upload ${d.file}: ${r.status} ${JSON.stringify(r.body)}`);
   process.stdout.write(`ingesting ${d.file}…`);
   for (;;) {
@@ -65,7 +70,7 @@ for (const d of spec.documents) {
 }
 await new Promise((r) => setTimeout(r, 3000)); // let search indexes catch up
 
-const chat = (await agent.post("/api/chats").set("x-docchat", "1").send({})).body.chat;
+const chat = (await agent.post("/api/chats").set("x-docchat", "1").send({ projectId })).body.chat;
 let correct = 0;
 let wrong = 0;
 let missed = 0;
@@ -73,7 +78,7 @@ let errors = 0;
 const rows: string[] = [];
 for (const c of spec.cases) {
   // A fresh chat per question so history can't help or hurt.
-  const ch = (await agent.post("/api/chats").set("x-docchat", "1").send({})).body.chat ?? chat;
+  const ch = (await agent.post("/api/chats").set("x-docchat", "1").send({ projectId })).body.chat ?? chat;
   const raw = await agent
     .post(`/api/chats/${ch.id}/messages`)
     .set("x-docchat", "1")

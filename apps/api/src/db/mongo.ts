@@ -8,6 +8,7 @@ import type {
   MessageDoc,
   MetaDoc,
   PageDoc,
+  ProjectDoc,
   RateLimitDoc,
   SessionDoc,
   UserDoc,
@@ -31,6 +32,7 @@ export async function db(): Promise<Db> {
 export interface Collections {
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
+  projects: Collection<ProjectDoc>;
   documents: Collection<DocumentDoc>;
   versions: Collection<VersionDoc>;
   pages: Collection<PageDoc>;
@@ -51,6 +53,7 @@ export async function collections(): Promise<Collections> {
   return {
     users: d.collection("users"),
     sessions: d.collection("sessions"),
+    projects: d.collection("projects"),
     documents: d.collection("documents"),
     versions: d.collection("versions"),
     pages: d.collection("pages"),
@@ -85,14 +88,15 @@ async function createIndexes(embeddingDims: () => Promise<number>) {
     c.users.createIndex({ email: 1 }, { unique: true }),
     c.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.sessions.createIndex({ userId: 1 }),
-    c.documents.createIndex({ userId: 1, updatedAt: -1 }),
+    c.projects.createIndex({ userId: 1, updatedAt: -1 }),
+    c.documents.createIndex({ userId: 1, projectId: 1, updatedAt: -1 }),
     c.versions.createIndex({ userId: 1, documentId: 1, n: -1 }),
     c.pages.createIndex({ userId: 1, versionId: 1, page: 1 }),
     c.chunks.createIndex({ userId: 1, versionId: 1, ord: 1 }),
     c.chunks.createIndex({ userId: 1, documentId: 1 }),
     c.jobs.createIndex({ stage: 1, lockedUntil: 1 }),
     c.jobs.createIndex({ versionId: 1 }, { unique: true }),
-    c.chats.createIndex({ userId: 1, updatedAt: -1 }),
+    c.chats.createIndex({ userId: 1, projectId: 1, updatedAt: -1 }),
     c.messages.createIndex({ userId: 1, chatId: 1, createdAt: 1 }),
     c.messages.createIndex({ userId: 1, sourceDocumentIds: 1 }),
     c.rateLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),

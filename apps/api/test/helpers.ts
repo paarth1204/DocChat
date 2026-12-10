@@ -25,10 +25,34 @@ export async function newUser(app: Express, email: string): Promise<Agent> {
   return agent;
 }
 
-export async function upload(agent: Agent, opts: { fee?: string; title?: string; filename?: string; documentId?: string } = {}) {
+const defaults = new WeakMap<Agent, string>();
+
+/** The user's first project ("My documents", created on first listing). */
+export async function defaultProject(agent: Agent): Promise<string> {
+  const known = defaults.get(agent);
+  if (known) return known;
+  const r = await agent.get("/api/projects");
+  if (r.status !== 200) throw new Error(`projects failed: ${r.status}`);
+  const id = (r.body.projects as { id: string }[])[0]!.id;
+  defaults.set(agent, id);
+  return id;
+}
+
+export async function newProject(agent: Agent, name: string): Promise<string> {
+  const r = await agent.post("/api/projects").set("x-docchat", "1").send({ name });
+  if (r.status !== 201) throw new Error(`create project failed: ${r.status} ${JSON.stringify(r.body)}`);
+  return r.body.project.id as string;
+}
+
+export async function upload(
+  agent: Agent,
+  opts: { fee?: string; title?: string; filename?: string; documentId?: string; projectId?: string } = {},
+) {
   const pdf = await makeSamplePdf({ monthlyFee: opts.fee ?? "$49", title: opts.title });
+  const projectId = opts.projectId ?? (opts.documentId ? undefined : await defaultProject(agent));
   const req = agent.post("/api/uploads/direct").set("x-docchat", "1");
   if (opts.documentId) req.field("documentId", opts.documentId);
+  if (projectId) req.field("projectId", projectId);
   const r = await req.attach("file", pdf, { filename: opts.filename ?? "agreement.pdf", contentType: "application/pdf" });
   if (r.status !== 201) throw new Error(`upload failed: ${r.status} ${JSON.stringify(r.body)}`);
   return r.body as { documentId: string; versionId: string; versionN: number };
@@ -87,8 +111,11 @@ export async function ask(agent: Agent, chatId: string, content: string): Promis
   return JSON.parse(done.split("\n").find((l) => l.startsWith("data: "))!.slice(6)) as SseMessage;
 }
 
-export async function newChat(agent: Agent, documentIds?: string[]) {
-  const r = await agent.post("/api/chats").set("x-docchat", "1").send(documentIds ? { documentIds } : {});
+export async function newChat(agent: Agent, projectId?: string) {
+  const r = await agent
+    .post("/api/chats")
+    .set("x-docchat", "1")
+    .send({ projectId: projectId ?? (await defaultProject(agent)) });
   return r;
 }
 

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { MenuIcon, UploadCloudIcon } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, isProcessing, type AppConfig, type Chat, type Citation, type DocumentItem, type User } from "@/lib/api";
+import { api, ApiError, isProcessing, type AppConfig, type Chat, type Citation, type DocumentItem, type Project, type User } from "@/lib/api";
 import { titleFromFilename, uploadFile } from "@/lib/upload";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,6 +14,18 @@ import { CitationPanel } from "./CitationPanel";
 import { DocumentDrawer } from "./DocumentDrawer";
 import { AccountDialog } from "./AccountDialog";
 import { Sidebar, type UploadItem } from "./Sidebar";
+import { DeleteProjectDialog, ProjectNameDialog } from "./ProjectDialogs";
+
+const LAST_PROJECT = "docchat.project";
+
+/** /app?project=…&chat=… — the project is always in the URL once projects have loaded. */
+const appUrl = (projectId: string | null, chatId?: string | null) => {
+  const q = new URLSearchParams();
+  if (projectId) q.set("project", projectId);
+  if (chatId) q.set("chat", chatId);
+  const s = q.toString();
+  return s ? `/app?${s}` : "/app";
+};
 
 /** Matches Tailwind's `lg` breakpoint: the source panel docks beside the chat from here up. */
 function useIsWide() {
@@ -32,10 +44,14 @@ export function Workspace() {
   const router = useRouter();
   const params = useSearchParams();
   const chatId = params.get("chat");
+  const projectParam = params.get("project");
   const wide = useIsWide();
 
   const [user, setUser] = useState<User | null>(null);
   const [cfg, setCfg] = useState<AppConfig | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [projectDialog, setProjectDialog] = useState<"create" | "rename" | null>(null);
+  const [deletingProject, setDeletingProject] = useState<Project | null>(null);
   const [docs, setDocs] = useState<DocumentItem[]>([]);
   const [chats, setChats] = useState<Chat[]>([]);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
@@ -46,17 +62,56 @@ export function Workspace() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [initialQuestion, setInitialQuestion] = useState<string | null>(null);
-  /** Document a new chat will be about, until its first question creates it (null = all documents). */
-  const [draftDocId, setDraftDocId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const versionTarget = useRef<string | null>(null);
 
+  // The project in the URL, once it is known to be one of the user's.
+  const project = projects?.find((x) => x.id === projectParam) ?? null;
+  const projectId = project?.id ?? null;
+  const liveProject = useRef<string | null>(null);
+  liveProject.current = projectId;
+
+  const loadProjects = useCallback(async () => {
+    try {
+      const r = await api<{ projects: Project[] }>("/projects");
+      setProjects(r.projects);
+      return r.projects;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) router.replace("/login");
+      return null;
+    }
+  }, [router]);
+
+  // Pick a project when the URL has none (or one that no longer exists): the project of the
+  // linked chat, else the last one used, else the most recently active.
+  useEffect(() => {
+    if (!projects || project) return;
+    let alive = true;
+    void (async () => {
+      const chatProject = chatId ? await api<{ chat: Chat }>(`/chats/${chatId}`).then((r) => r.chat.projectId).catch(() => null) : null;
+      const last = localStorage.getItem(LAST_PROJECT);
+      const fromChat = !!chatProject && projects.some((x) => x.id === chatProject);
+      const pick = fromChat ? chatProject : (projects.find((x) => x.id === last)?.id ?? projects[0]?.id ?? null);
+      if (alive && pick) router.replace(appUrl(pick, fromChat ? chatId : null));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [projects, project, chatId, router]);
+
+  useEffect(() => {
+    if (projectId) localStorage.setItem(LAST_PROJECT, projectId);
+  }, [projectId]);
+
   const currentVersions = useRef<Map<string, string | null>>(new Map());
   const processingIds = useRef<Set<string>>(new Set());
   const loadDocs = useCallback(async () => {
+    const pid = liveProject.current;
+    if (!pid) return;
     try {
-      const r = await api<{ documents: DocumentItem[] }>("/documents");
+      const r = await api<{ documents: DocumentItem[] }>(`/documents?projectId=${pid}`);
+      if (liveProject.current !== pid) return; // switched projects while loading
       // When a new version becomes current, earlier answers' sources are now outdated:
       // reload the chat so they're flagged, and close a panel showing the old passage.
       const prev = currentVersions.current;
@@ -83,8 +138,11 @@ export function Workspace() {
   }, [router]);
 
   const loadChats = useCallback(async () => {
+    const pid = liveProject.current;
+    if (!pid) return;
     try {
-      setChats((await api<{ chats: Chat[] }>("/chats")).chats);
+      const r = await api<{ chats: Chat[] }>(`/chats?projectId=${pid}`);
+      if (liveProject.current === pid) setChats(r.chats);
     } catch {
       /* ignore */
     }
@@ -95,9 +153,21 @@ export function Workspace() {
       .then((r) => setUser(r.user))
       .catch(() => router.replace("/login"));
     api<AppConfig>("/config").then(setCfg).catch(() => undefined);
+    void loadProjects();
+  }, [router, loadProjects]);
+
+  // Switching projects: start from a clean slate, then load that project's files and chats.
+  useEffect(() => {
+    setDocs([]);
+    setChats([]);
+    setCite(null);
+    setDrawerDocId(null);
+    currentVersions.current = new Map();
+    processingIds.current = new Set();
+    if (!projectId) return;
     void loadDocs();
     void loadChats();
-  }, [router, loadDocs, loadChats]);
+  }, [projectId, loadDocs, loadChats]);
 
   // Poll while anything is processing.
   const anyProcessing = docs.some((d) => isProcessing(d.current) || isProcessing(d.pending));
@@ -111,24 +181,57 @@ export function Workspace() {
     (id: string | null) => {
       setCite(null);
       setSidebarOpen(false);
-      router.replace(id ? `/app?chat=${id}` : "/app");
+      router.replace(appUrl(liveProject.current, id));
     },
     [router],
   );
 
-  /** Starts a new chat about one document, or across all documents. Saved on the first question. */
-  const newChat = useCallback(
-    (documentId: string | null) => {
-      setDraftDocId(documentId);
-      openChat(null);
-    },
-    [openChat],
-  );
+  /** A new chat in the current project. It's saved when its first question is sent. */
+  const newChat = useCallback(() => openChat(null), [openChat]);
 
-  async function createChat(documentIds: string[] | null): Promise<Chat> {
-    const r = await api<{ chat: Chat }>("/chats", { method: "POST", json: { documentIds } });
+  async function createChat(): Promise<Chat> {
+    const r = await api<{ chat: Chat }>("/chats", { method: "POST", json: { projectId } });
     setChats((c) => [r.chat, ...c]);
+    void loadProjects();
     return r.chat;
+  }
+
+  // ---------------------------------------------------------------- projects
+  function switchProject(id: string) {
+    setSidebarOpen(false);
+    if (id !== projectId) router.replace(appUrl(id));
+  }
+
+  async function saveProjectName(name: string): Promise<string | null> {
+    try {
+      if (projectDialog === "create") {
+        const r = await api<{ project: Project }>("/projects", { method: "POST", json: { name } });
+        await loadProjects();
+        setProjectDialog(null);
+        switchProject(r.project.id);
+        toast.success(`Created “${name}”`, { description: "Upload files to it, then ask questions. Its chats answer only from its files." });
+      } else if (projectId) {
+        await api(`/projects/${projectId}`, { method: "PATCH", json: { name } });
+        await loadProjects();
+        setProjectDialog(null);
+      }
+      return null;
+    } catch (e) {
+      return e instanceof ApiError ? e.message : "Could not save the project. Please try again.";
+    }
+  }
+
+  async function deleteProject(p: Project) {
+    try {
+      await api(`/projects/${p.id}`, { method: "DELETE" });
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not delete the project. Please try again.");
+      return;
+    }
+    setDeletingProject(null);
+    const rest = await loadProjects();
+    router.replace(appUrl(rest?.[0]?.id ?? null));
+    toast.success(`Deleted “${p.name}”`, { description: "Its files, versions, chats and answers are gone." });
   }
 
   // ---------------------------------------------------------------- uploads
@@ -137,7 +240,8 @@ export function Workspace() {
   }
 
   async function handleFiles(files: FileList | File[], forDocumentId?: string) {
-    if (!cfg) return;
+    if (!cfg || !projectId) return;
+    const target = projectId;
     setSidebarOpen(false);
     for (const file of Array.from(files)) {
       let documentId: string | undefined = forDocumentId;
@@ -155,10 +259,10 @@ export function Workspace() {
       const key = `${file.name}-${Date.now()}-${Math.random()}`;
       setUploads((u) => [...u, { key, name: file.name, pct: 0, error: null }]);
       try {
-        await uploadFile(cfg, file, documentId, (pct) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, pct } : x))));
+        await uploadFile(cfg, file, { documentId, projectId: target }, (pct) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, pct } : x))));
         setUploads((u) => u.filter((x) => x.key !== key));
         toast(`Uploaded ${file.name}`, { description: "Reading and indexing it now. This can take a minute for long PDFs." });
-        await loadDocs();
+        await Promise.all([loadDocs(), loadProjects()]);
       } catch (e) {
         const msg = e instanceof ApiError ? e.message : "Upload failed.";
         setUploads((u) => u.map((x) => (x.key === key ? { ...x, error: msg } : x)));
@@ -180,7 +284,7 @@ export function Workspace() {
     }
     setDrawerDocId(null);
     setCite(null);
-    await Promise.all([loadDocs(), loadChats()]);
+    await Promise.all([loadDocs(), loadChats(), loadProjects()]);
     // Reload the open chat so redacted answers disappear immediately.
     setChatReload((n) => n + 1);
     toast.success(`Deleted “${doc.title}”`, { description: "The file, its versions and answers that used it are gone." });
@@ -194,7 +298,8 @@ export function Workspace() {
       return;
     }
     setChats((x) => x.filter((y) => y.id !== c.id));
-    if (c.id === chatId) newChat(null);
+    void loadProjects();
+    if (c.id === chatId) newChat();
   }
 
   async function logout() {
@@ -208,12 +313,26 @@ export function Workspace() {
     <Sidebar
       user={user}
       cfg={cfg}
+      projects={projects ?? []}
+      project={project}
       docs={docs}
       chats={chats}
       uploads={uploads}
       chatId={chatId}
-      draftDocId={draftDocId}
       openDocId={drawerDocId}
+      onSwitchProject={switchProject}
+      onNewProject={() => {
+        setSidebarOpen(false);
+        setProjectDialog("create");
+      }}
+      onRenameProject={() => {
+        setSidebarOpen(false);
+        setProjectDialog("rename");
+      }}
+      onDeleteProject={() => {
+        setSidebarOpen(false);
+        setDeletingProject(project);
+      }}
       onNewChat={newChat}
       onOpenChat={openChat}
       onDeleteChat={deleteChat}
@@ -260,7 +379,7 @@ export function Workspace() {
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <SheetContent side="left" className="w-72 p-0 sm:max-w-72" showCloseButton={false}>
           <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Documents, chats and account</SheetDescription>
+          <SheetDescription className="sr-only">Project, files, chats and account</SheetDescription>
           {sidebar}
         </SheetContent>
       </Sheet>
@@ -271,16 +390,15 @@ export function Workspace() {
           title={chats.find((c) => c.id === chatId)?.title ?? null}
           reloadToken={chatReload}
           documents={docs}
-          draftScope={draftDocId ? [draftDocId] : null}
-          onOpenDocument={(id) => setDrawerDocId(id)}
+          projectName={project?.name ?? "…"}
           headerStart={
             <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
               <MenuIcon />
             </Button>
           }
           ensureChat={async () => {
-            const c = await createChat(draftDocId ? [draftDocId] : null);
-            router.replace(`/app?chat=${c.id}`);
+            const c = await createChat();
+            router.replace(appUrl(c.projectId, c.id));
             return c;
           }}
           onChatsChanged={loadChats}
@@ -293,7 +411,7 @@ export function Workspace() {
         {dragging && (
           <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-primary backdrop-blur-sm">
             <UploadCloudIcon className="size-8" />
-            <p className="font-medium">Drop to upload</p>
+            <p className="font-medium">Drop to add to “{project?.name}”</p>
             <p className="text-xs">PDF, DOCX, TXT or MD</p>
           </div>
         )}
@@ -320,7 +438,7 @@ export function Workspace() {
           onUploadVersion={() => pickFiles(drawerDoc.id)}
           onAsk={(question) => {
             setDrawerDocId(null);
-            newChat(drawerDoc.id);
+            newChat();
             if (question) setInitialQuestion(question);
           }}
         />
@@ -350,6 +468,15 @@ export function Workspace() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ProjectNameDialog
+        open={!!projectDialog}
+        mode={projectDialog ?? "create"}
+        initial={projectDialog === "rename" ? project?.name : ""}
+        onClose={() => setProjectDialog(null)}
+        onSubmit={saveProjectName}
+      />
+      <DeleteProjectDialog project={deletingProject} onClose={() => setDeletingProject(null)} onConfirm={() => deleteProject(deletingProject!)} />
 
       {accountOpen && <AccountDialog email={user?.email} onClose={() => setAccountOpen(false)} onDeleted={() => router.replace("/signup")} />}
     </div>
