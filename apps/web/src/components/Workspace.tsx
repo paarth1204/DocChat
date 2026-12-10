@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MenuIcon, UploadCloudIcon } from "lucide-react";
+import { Loader2Icon, MenuIcon, UploadCloudIcon } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError, isProcessing, type AppConfig, type Chat, type Citation, type DocumentItem, type Project, type User } from "@/lib/api";
 import { titleFromFilename, uploadFile } from "@/lib/upload";
@@ -208,6 +208,12 @@ export function Workspace() {
         const r = await api<{ project: Project }>("/projects", { method: "POST", json: { name } });
         await loadProjects();
         setProjectDialog(null);
+        const moving = moveAfterCreate.current;
+        moveAfterCreate.current = null;
+        if (moving) {
+          await moveDocument(moving, r.project.id);
+          return null;
+        }
         switchProject(r.project.id);
         toast.success(`Created “${name}”`, { description: "Upload files to it, then ask questions. Its chats answer only from its files." });
       } else if (projectId) {
@@ -289,6 +295,33 @@ export function Workspace() {
     setChatReload((n) => n + 1);
     toast.success(`Deleted “${doc.title}”`, { description: "The file, its versions and answers that used it are gone." });
   }
+
+  /** Moves a file to another project; the toast offers to move it back. */
+  async function moveDocument(doc: DocumentItem, toProjectId: string, undo = false) {
+    const to = projects?.find((x) => x.id === toProjectId);
+    let fromProjectId: string;
+    try {
+      fromProjectId = (await api<{ fromProjectId: string }>(`/documents/${doc.id}/move`, { method: "POST", json: { projectId: toProjectId } })).fromProjectId;
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not move the file. Please try again.");
+      return;
+    }
+    setDrawerDocId(null);
+    setCite(null);
+    await Promise.all([loadDocs(), loadProjects()]);
+    if (undo) {
+      toast(`Moved “${doc.title}” back`);
+      return;
+    }
+    toast.success(`Moved “${doc.title}” to “${to?.name ?? "another project"}”`, {
+      description: "Chats in that project can answer from it now. Earlier answers here keep their quotes.",
+      action: { label: "Undo", onClick: () => void moveDocument(doc, fromProjectId, true) },
+      duration: 10_000, // long enough to reach Undo
+    });
+  }
+
+  /** "New project…" from the move menu: create it, then move the file there. */
+  const moveAfterCreate = useRef<DocumentItem | null>(null);
 
   async function deleteChat(c: Chat) {
     try {
@@ -385,29 +418,35 @@ export function Workspace() {
       </Sheet>
 
       <main className="relative flex min-w-0 flex-1 flex-col">
-        <ChatView
-          chatId={chatId}
-          title={chats.find((c) => c.id === chatId)?.title ?? null}
-          reloadToken={chatReload}
-          documents={docs}
-          projectName={project?.name ?? "…"}
-          headerStart={
-            <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
-              <MenuIcon />
-            </Button>
-          }
-          ensureChat={async () => {
-            const c = await createChat();
-            router.replace(appUrl(c.projectId, c.id));
-            return c;
-          }}
-          onChatsChanged={loadChats}
-          onCite={(c, messageId) => setCite({ c, messageId })}
-          activeCite={cite ? { messageId: cite.messageId, n: cite.c.n } : null}
-          initialQuestion={initialQuestion}
-          onInitialQuestionUsed={() => setInitialQuestion(null)}
-          onUploadClick={() => pickFiles()}
-        />
+        {project ? (
+          <ChatView
+            chatId={chatId}
+            title={chats.find((c) => c.id === chatId)?.title ?? null}
+            reloadToken={chatReload}
+            documents={docs}
+            projectName={project?.name ?? "…"}
+            headerStart={
+              <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+                <MenuIcon />
+              </Button>
+            }
+            ensureChat={async () => {
+              const c = await createChat();
+              router.replace(appUrl(c.projectId, c.id));
+              return c;
+            }}
+            onChatsChanged={loadChats}
+            onCite={(c, messageId) => setCite({ c, messageId })}
+            activeCite={cite ? { messageId: cite.messageId, n: cite.c.n } : null}
+            initialQuestion={initialQuestion}
+            onInitialQuestionUsed={() => setInitialQuestion(null)}
+            onUploadClick={() => pickFiles()}
+          />
+        ) : (
+          <div className="flex flex-1 items-center justify-center" aria-label="Loading project">
+            <Loader2Icon className="size-5 animate-spin text-muted-foreground" />
+          </div>
+        )}
         {dragging && (
           <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-primary backdrop-blur-sm">
             <UploadCloudIcon className="size-8" />
@@ -436,6 +475,12 @@ export function Workspace() {
           onClose={() => setDrawerDocId(null)}
           onDelete={() => deleteDocument(drawerDoc)}
           onUploadVersion={() => pickFiles(drawerDoc.id)}
+          projects={(projects ?? []).filter((x) => x.id !== projectId)}
+          onMove={(id) => void moveDocument(drawerDoc, id)}
+          onNewProject={() => {
+            moveAfterCreate.current = drawerDoc;
+            setProjectDialog("create");
+          }}
           onAsk={(question) => {
             setDrawerDocId(null);
             newChat();
@@ -473,7 +518,10 @@ export function Workspace() {
         open={!!projectDialog}
         mode={projectDialog ?? "create"}
         initial={projectDialog === "rename" ? project?.name : ""}
-        onClose={() => setProjectDialog(null)}
+        onClose={() => {
+          moveAfterCreate.current = null;
+          setProjectDialog(null);
+        }}
         onSubmit={saveProjectName}
       />
       <DeleteProjectDialog project={deletingProject} onClose={() => setDeletingProject(null)} onConfirm={() => deleteProject(deletingProject!)} />

@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircleIcon, ExternalLinkIcon, Loader2Icon, LockIcon, MessageSquarePlusIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon, UploadIcon } from "lucide-react";
-import { api, isProcessing, statusLabel, type DocumentItem, type Version } from "@/lib/api";
+import { AlertCircleIcon, ExternalLinkIcon, FolderInputIcon, FolderIcon, FolderPlusIcon, Loader2Icon, LockIcon, MessageSquarePlusIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon, UploadIcon } from "lucide-react";
+import { api, isProcessing, statusLabel, type DocumentItem, type Project, type Version } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -16,6 +16,14 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
@@ -29,8 +37,15 @@ export function DocumentDrawer({
   onDelete,
   onUploadVersion,
   onAsk,
+  projects,
+  onMove,
+  onNewProject,
 }: {
   doc: DocumentItem;
+  /** The user's other projects, as move targets. */
+  projects: Project[];
+  onMove: (projectId: string) => void;
+  onNewProject: () => void;
   onClose: () => void;
   onDelete: () => Promise<void>;
   onUploadVersion: () => void;
@@ -181,6 +196,29 @@ export function DocumentDrawer({
           <Button variant="ghost" size="sm" className="mr-auto text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => setConfirming(true)}>
             <Trash2Icon /> Delete
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm">
+                <FolderInputIcon /> Move
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="top" className="min-w-56">
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Move to project</DropdownMenuLabel>
+              <div className="max-h-64 overflow-y-auto">
+                {[...projects].sort((a, b) => a.name.localeCompare(b.name)).map((x) => (
+                  <DropdownMenuItem key={x.id} onSelect={() => onMove(x.id)}>
+                    <FolderIcon />
+                    <span className="truncate">{x.name}</span>
+                  </DropdownMenuItem>
+                ))}
+              </div>
+              {projects.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">You have no other projects yet.</p>}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onNewProject}>
+                <FolderPlusIcon /> New project…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {cur && (
             <Button asChild variant="ghost" size="sm">
               <a href={`/api/versions/${cur.id}/file`} target="_blank" rel="noreferrer">

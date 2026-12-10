@@ -91,6 +91,36 @@ describe("projects", () => {
     expect((await user.get(`/api/documents/${doc.documentId}`)).status).toBe(200);
   });
 
+  it("moving a file moves which project's chats can answer from it", async () => {
+    const from = await newProject(user, "Move from");
+    const to = await newProject(user, "Move to");
+    const d = await upload(user, { projectId: from, filename: "moving.pdf" });
+    await waitReady(user, d.documentId, d.versionId);
+    const oldChat = (await newChat(user, from)).body.chat.id as string;
+    await askUntil(user, oldChat, "What is the termination notice period?", (m) => m.citations.length > 0);
+
+    const r = await user.post(`/api/documents/${d.documentId}/move`).set("x-docchat", "1").send({ projectId: to });
+    expect(r.status).toBe(200);
+    expect(r.body.fromProjectId).toBe(from);
+    expect(((await user.get(`/api/documents?projectId=${to}`)).body.documents as { id: string }[]).map((x) => x.id)).toEqual([d.documentId]);
+    expect((await user.get(`/api/documents?projectId=${from}`)).body.documents).toEqual([]);
+
+    // The old project's chat no longer finds it; its earlier answer keeps its quote.
+    const after = await ask(user, oldChat, "What is the termination notice period?");
+    expect(after.outcome).toBe("not_found");
+    expect(after.citations).toEqual([]);
+    const history = (await user.get(`/api/chats/${oldChat}`)).body.messages as { outcome: string; citations: unknown[] }[];
+    expect(history.some((m) => m.outcome === "answered" && m.citations.length > 0)).toBe(true);
+
+    // A chat in the new project does.
+    const newChatId = (await newChat(user, to)).body.chat.id as string;
+    const m = await ask(user, newChatId, "What is the termination notice period?");
+    expect(m.citations.every((c) => c.documentId === d.documentId)).toBe(true);
+    expect(m.citations.length).toBeGreaterThan(0);
+
+    expect((await user.post(`/api/documents/${d.documentId}/move`).set("x-docchat", "1").send({ projectId: "nope" })).status).toBe(404);
+  });
+
   it("validates project names", async () => {
     expect((await user.post("/api/projects").set("x-docchat", "1").send({ name: "  " })).status).toBe(400);
     expect((await user.post("/api/projects").set("x-docchat", "1").send({ name: "x".repeat(81) })).status).toBe(400);

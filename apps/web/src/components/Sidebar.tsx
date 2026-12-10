@@ -108,7 +108,7 @@ function ProjectSwitcher(p: Pick<Props, "projects" | "project" | "onSwitchProjec
       <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width) min-w-60">
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Projects</DropdownMenuLabel>
         <div className="max-h-72 overflow-y-auto">
-          {p.projects.map((x) => (
+          {[...p.projects].sort((a, b) => a.name.localeCompare(b.name)).map((x) => (
             <DropdownMenuItem key={x.id} onSelect={() => p.onSwitchProject(x.id)}>
               <FolderIcon />
               <span className="min-w-0 flex-1 truncate">{x.name}</span>

@@ -243,6 +243,23 @@ export function forUser(userId: ObjectId) {
       return { doc, version, job };
     },
 
+    /**
+     * Moves a document (all its versions) to another of the user's projects. From then on only
+     * chats in the new project retrieve from it. Earlier answers in the old project's chats
+     * keep their quotes: they were answered from it while it was there.
+     */
+    async moveDocument(documentId: ObjectId, projectId: ObjectId) {
+      const c = await collections();
+      const doc = await c.documents.findOne({ _id: documentId, userId: uid });
+      if (!doc) throw new NotFound("Document not found");
+      if (!(await c.projects.findOne({ _id: projectId, userId: uid }, { projection: { _id: 1 } }))) throw new NotFound("Project not found");
+      if (doc.projectId.equals(projectId)) return { from: doc.projectId };
+      const now = new Date();
+      await c.documents.updateOne({ _id: documentId, userId: uid }, { $set: { projectId, updatedAt: now } });
+      await c.projects.updateOne({ _id: projectId, userId: uid }, { $set: { updatedAt: now } });
+      return { from: doc.projectId };
+    },
+
     async renameDocument(documentId: ObjectId, title: string) {
       const c = await collections();
       const r = await c.documents.updateOne({ _id: documentId, userId: uid }, { $set: { title, updatedAt: new Date() } });

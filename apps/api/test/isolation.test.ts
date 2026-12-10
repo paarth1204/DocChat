@@ -60,6 +60,16 @@ describe("tenant isolation", () => {
     expect(await c.documents.countDocuments({ projectId: new ObjectId(aliceProject) })).toBe(1);
   });
 
+  it("cannot move another user's document, or move a document into another user's project", async () => {
+    const bobProject = await defaultProject(bob);
+    const r = await bob.post(`/api/documents/${aliceDoc.documentId}/move`).set("x-docchat", "1").send({ projectId: bobProject });
+    expect(r.status).toBe(404);
+    const r2 = await alice.post(`/api/documents/${aliceDoc.documentId}/move`).set("x-docchat", "1").send({ projectId: bobProject });
+    expect(r2.status).toBe(404);
+    const c = await collections();
+    expect((await c.documents.findOne({ _id: new ObjectId(aliceDoc.documentId) }))?.projectId.toHexString()).toBe(aliceProject);
+  });
+
   it("cannot rename, delete or version another user's document", async () => {
     expect((await bob.patch(`/api/documents/${aliceDoc.documentId}`).set("x-docchat", "1").send({ title: "x" })).status).toBe(404);
     expect((await bob.delete(`/api/documents/${aliceDoc.documentId}`).set("x-docchat", "1")).status).toBe(404);

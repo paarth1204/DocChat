@@ -185,6 +185,17 @@ documentsRouter.patch(
   }),
 );
 
+/** Moves a file to another project. Responds with the project it came from (for undo). */
+documentsRouter.post(
+  "/documents/:id/move",
+  requireAuth,
+  h<AuthedRequest>(async (req, res) => {
+    const { projectId } = z.object({ projectId: z.string().min(1, "Choose a project.") }).parse(req.body ?? {});
+    const { from } = await req.repo.moveDocument(toId(String(req.params.id)), toId(projectId));
+    res.json({ ok: true, fromProjectId: from.toHexString() });
+  }),
+);
+
 documentsRouter.delete(
   "/documents/:id",
   requireAuth,
