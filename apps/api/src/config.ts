@@ -14,7 +14,7 @@ const Env = z.object({
   EMBEDDING_PROVIDER: z.enum(["voyage", "openai-compatible", "fake"]).default("voyage"),
   EMBEDDING_API_KEY: z.string().optional(),
   EMBEDDING_BASE_URL: z.string().optional(), // default depends on the provider
-  EMBEDDING_MODEL_DEFAULT: z.string().default("voyage-3.5"),
+  EMBEDDING_MODEL_DEFAULT: z.string().default("voyage-4"),
   EMBEDDING_MODEL: z.string().optional(),
 
   MONGODB_URI: z.string().default("mongodb://localhost:27017/?directConnection=true"),

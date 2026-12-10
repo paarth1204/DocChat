@@ -5,7 +5,7 @@
 |---|---|
 | Stack | TypeScript monorepo: `apps/web` (Next.js App Router + Tailwind), `apps/api` (Express), `packages/shared` (zod schemas/types) |
 | Answers, summaries, table/scanned-page vision | Claude (Anthropic API) |
-| Embeddings | Voyage AI `voyage-3.5` (questions and passages embedded as `query` / `document`); any OpenAI-compatible endpoint also supported. Changed from xAI during the build: the xAI account offered no embedding model |
+| Embeddings | Voyage AI `voyage-4` (questions and passages embedded as `query` / `document`); any OpenAI-compatible endpoint also supported. Changed from xAI during the build: the xAI account offered no embedding model |
 | Database | MongoDB Atlas (Vector Search + Atlas Search). Local: `mongodb/mongodb-atlas-local` in Docker |
 | Hosting | Vercel for web and API (two projects from one repo) + Atlas cluster |
 | Local run | `docker compose up` (atlas-local + api + web) |
