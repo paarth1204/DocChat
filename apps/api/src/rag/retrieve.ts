@@ -27,7 +27,7 @@ export async function retrieve(repo: UserRepo, query: string, scope: ObjectId[] 
   const versionIds = await repo.activeVersionIds(scope);
   if (versionIds.length === 0) return { reason: "no_documents", results: [] };
 
-  const [queryVector] = await getEmbedder().embed([query]);
+  const [queryVector] = await getEmbedder().embed([query], "query");
   const n = config.RETRIEVE_CANDIDATES;
   const [vec, txt] = await Promise.all([
     repo.vectorSearch(queryVector!, versionIds, n),

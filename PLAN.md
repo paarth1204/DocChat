@@ -5,7 +5,7 @@
 |---|---|
 | Stack | TypeScript monorepo: `apps/web` (Next.js App Router + Tailwind), `apps/api` (Express), `packages/shared` (zod schemas/types) |
 | Answers, summaries, table/scanned-page vision | Claude (Anthropic API) |
-| Embeddings | xAI `/v1/embeddings` via an OpenAI-compatible client; model + dimensions from `.env`, provider swappable |
+| Embeddings | Voyage AI `voyage-3.5` (questions and passages embedded as `query` / `document`); any OpenAI-compatible endpoint also supported. Changed from xAI during the build: the xAI account offered no embedding model |
 | Database | MongoDB Atlas (Vector Search + Atlas Search). Local: `mongodb/mongodb-atlas-local` in Docker |
 | Hosting | Vercel for web and API (two projects from one repo) + Atlas cluster |
 | Local run | `docker compose up` (atlas-local + api + web) |
@@ -45,7 +45,7 @@
 0. Scaffold monorepo, compose with atlas-local, env handling, CLAUDE.md
 1. Auth: signup, login, logout, session middleware, rate limiting, delete account
 2. Upload + FileStore + job runner + parsers (PDF text layer, DOCX via mammoth, TXT/MD)
-3. Table/scan detection + Claude vision, chunker, xAI embeddings, index creation
+3. Table/scan detection + Claude vision, chunker, embeddings, index creation
 4. Hybrid retrieval + chat with Claude citations, streaming, relevance gate
 5. Versioning flow + hard delete + citation redaction
 6. Summaries, suggested questions, injection flags, per-doc chat scope
@@ -57,6 +57,6 @@
 Sharing/teams, SSO, password reset/email verification (needs email infrastructure), XLSX/PPTX, OCR past the vision page cap, billing, multi-language tuning.
 
 ## Needed from you before or during the build
-- `ANTHROPIC_API_KEY`, `XAI_API_KEY` and the xAI embedding model name your account can use
+- `ANTHROPIC_API_KEY` and a Voyage AI API key
 - An Atlas cluster connection string (for deploy; local uses Docker)
 - A Vercel account; you run `vercel login` and link the projects yourself

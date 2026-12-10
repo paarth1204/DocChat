@@ -2,7 +2,7 @@
 
 Sign up, upload PDFs, Word files, text or Markdown, and ask questions in plain language. Every answer cites the exact passages it came from. If your documents don't contain the answer, DocChat says so instead of guessing.
 
-TypeScript throughout: **Next.js 16 + Tailwind 4** web app, **Express 5** API, **MongoDB Atlas** (Vector Search + Atlas Search), **Claude** for answers and page reading, **xAI** embeddings.
+TypeScript throughout: **Next.js 16 + Tailwind 4** web app, **Express 5** API, **MongoDB Atlas** (Vector Search + Atlas Search), **Claude** for answers and page reading, **Voyage AI** embeddings.
 
 ---
 
@@ -11,7 +11,7 @@ TypeScript throughout: **Next.js 16 + Tailwind 4** web app, **Express 5** API, *
 ### One command (Docker)
 
 ```bash
-cp .env.example .env      # then fill in ANTHROPIC_API_KEY, EMBEDDING_API_KEY (xAI), EMBEDDING_MODEL
+cp .env.example .env      # then fill in ANTHROPIC_API_KEY and EMBEDDING_API_KEY (Voyage AI)
 docker compose up --build # → http://localhost:3000
 ```
 
@@ -33,7 +33,7 @@ Create two Vercel projects from this repo:
 
 | Project | Root directory | Environment |
 |---|---|---|
-| API | `apps/api` | `MONGODB_URI` (Atlas), `ANTHROPIC_API_KEY`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`, `INTERNAL_SECRET`, plus a **private** Vercel Blob store connected to the project (this sets `BLOB_READ_WRITE_TOKEN`) |
+| API | `apps/api` | `MONGODB_URI` (Atlas), `ANTHROPIC_API_KEY`, `EMBEDDING_API_KEY` (Voyage), `INTERNAL_SECRET`, plus a **private** Vercel Blob store connected to the project (this sets `BLOB_READ_WRITE_TOKEN`) |
 | Web | `apps/web` | `API_INTERNAL_URL=https://<api-project>.vercel.app` |
 
 Vercel detects Express from `apps/api/src/app.ts`. The web app proxies `/api/*` to the API, so the browser only ever talks to one origin and the session cookie stays first-party. Atlas needs network access from Vercel; on the free tier that means `0.0.0.0/0` (see Risks).
@@ -53,7 +53,7 @@ upload ─► private file store ─► job: parse ─► vision (tables/scans) 
                                    └ text layer + layout heuristics                           becomes current, old one is
                                                                                               deleted)
 question ─► rewrite to standalone query (history used only here)
-         ─► hybrid search over the user's CURRENT versions: vector (xAI) + BM25 (Atlas Search), fused with RRF
+         ─► hybrid search over the user's CURRENT versions: vector (Voyage) + BM25 (Atlas Search), fused with RRF
          ─► authoritative re-read of each hit (user + active version), relevance gate
          ─► Claude with search_result blocks + citations ─► "no citation, no claim" check ─► stream to UI
 ```
@@ -103,7 +103,7 @@ Each one traces back to something users told us.
 - **Hybrid search (vector + BM25, RRF).** People ask about clause numbers, product codes, names and figures from tables, which embeddings blur. BM25 catches exact terms; vectors catch paraphrases.
 - **MongoDB Atlas for everything**, including vectors. One store means one transaction for deletes and version switches, and nothing to keep in sync. Atlas Local gives the same Search APIs in Docker.
 - **Models:** `claude-opus-5-5` for answers and page vision (accuracy matters most there), `claude-haiku-5-5` for query rewriting and summaries. Both are configurable. Server-side refusal fallbacks are on for the Opus calls.
-- **xAI embeddings** go through an OpenAI-compatible client, configured by env (`EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`). The vector index dimension is detected from the model at startup, and the app refuses to start if it changes, instead of silently mixing incompatible vectors.
+- **Voyage AI embeddings** (`voyage-3.5`). Anthropic has no embedding model and recommends Voyage; it embeds questions and passages differently (`input_type`), which helps retrieval. The plan was xAI, but the xAI account offered only chat, image and voice models. Any OpenAI-compatible endpoint can be used instead (`EMBEDDING_PROVIDER=openai-compatible`). The vector index dimension is detected from the model at startup, and the app refuses to start if it changes, instead of silently mixing incompatible vectors.
 - **Auth built in** (bcrypt, hashed session tokens in Mongo, rate limits on login, signup, upload and asking). No third party sees user identities.
 
 ## What I chose not to build (and why)
@@ -120,9 +120,9 @@ Each one traces back to something users told us.
 
 ## Biggest risks
 
-1. **Silent retrieval misses.** If the right passage isn't retrieved, the app says "not found" even though the answer exists. That's safe but frustrating. Mitigations so far: hybrid search, heading context, table-aware chunks and the eval. `MIN_VECTOR_SCORE` must be calibrated for the chosen xAI embedding model (run `npm run eval`).
+1. **Silent retrieval misses.** If the right passage isn't retrieved, the app says "not found" even though the answer exists. That's safe but frustrating. Mitigations so far: hybrid search, heading context, table-aware chunks and the eval. `MIN_VECTOR_SCORE` must be calibrated for the embedding model in use (run `npm run eval`).
 2. **Table extraction errors.** Vision can misread a dense table, and a misread number gets cited with full confidence. Citations make this checkable (the panel shows the passage, and "Open original" goes to the page), but users may not check.
-3. **Third-party processing.** Document text goes to Anthropic (answers, vision) and xAI (embeddings). Their retention and training terms are part of the privacy promise and should be checked, and zero-data-retention agreements arranged, before real customers use it.
+3. **Third-party processing.** Document text goes to Anthropic (answers, vision) and Voyage AI (embeddings). Their retention and training terms are part of the privacy promise and should be checked, and zero-data-retention agreements arranged, before real customers use it.
 4. **Isolation enforced in code, not the database.** One missed `userId` filter in a new query would leak data. Mitigations: a single repository module, a rule in `CLAUDE.md`, and the isolation tests.
 5. **Atlas network exposure.** Vercel has no static IPs on lower plans, so Atlas must allow `0.0.0.0/0` and rely on credentials alone. Fix with Vercel Secure Compute or static IPs, or by hosting the API somewhere with a fixed egress IP.
 6. **Prompt injection.** Third-party documents can try to steer the model. The model is told to treat them as data, risky text is flagged, and answers can only cite. Still, no defense here is perfect.

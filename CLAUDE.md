@@ -1,6 +1,6 @@
 # DocChat — working rules for AI assistants
 
-Chat-with-your-documents app. TypeScript monorepo: `apps/api` (Express 5, MongoDB Atlas, Claude, xAI embeddings) and `apps/web` (Next.js 16 + Tailwind 4). Read `PLAN.md` for the design and `README.md` for decisions.
+Chat-with-your-documents app. TypeScript monorepo: `apps/api` (Express 5, MongoDB Atlas, Claude, Voyage AI embeddings) and `apps/web` (Next.js 16 + Tailwind 4). Read `PLAN.md` for the design and `README.md` for decisions.
 
 ## Non-negotiables (these come from user research; do not trade them away)
 1. **Privacy boundary.** All content access goes through `apps/api/src/db/repo.ts` → `forUser(userId)`. Never query `documents/versions/pages/chunks/chats/messages` directly anywhere else. Every filter, search pre-filter and re-fetch includes `userId`. If you add a query, add a cross-user case to `test/isolation.test.ts`.

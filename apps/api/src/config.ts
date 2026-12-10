@@ -11,9 +11,10 @@ const Env = z.object({
   /** "fake" swaps every Claude call for a deterministic stub (tests only). */
   LLM_PROVIDER: z.enum(["anthropic", "fake"]).default("anthropic"),
 
-  EMBEDDING_PROVIDER: z.enum(["xai", "openai-compatible", "fake"]).default("xai"),
+  EMBEDDING_PROVIDER: z.enum(["voyage", "openai-compatible", "fake"]).default("voyage"),
   EMBEDDING_API_KEY: z.string().optional(),
-  EMBEDDING_BASE_URL: z.string().default("https://api.x.ai/v1"),
+  EMBEDDING_BASE_URL: z.string().optional(), // default depends on the provider
+  EMBEDDING_MODEL_DEFAULT: z.string().default("voyage-3.5"),
   EMBEDDING_MODEL: z.string().optional(),
 
   MONGODB_URI: z.string().default("mongodb://localhost:27017/?directConnection=true"),

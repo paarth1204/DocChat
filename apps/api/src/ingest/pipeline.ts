@@ -203,7 +203,7 @@ async function embedStep(v: VersionDoc, repo: UserRepo): Promise<StepResult> {
   const batch = await repo.chunksNeedingEmbedding(v._id, EMBED_PER_STEP);
   if (batch.length === 0) return { stage: "summarize", cursor: 0 };
   const { doc } = await repo.getDocument(v.documentId);
-  const vectors = await getEmbedder().embed(batch.map((c) => embeddingText(doc.title, c.heading, c.text)));
+  const vectors = await getEmbedder().embed(batch.map((c) => embeddingText(doc.title, c.heading, c.text)), "document");
   await repo.setEmbeddings(batch.map((c, i) => ({ id: c._id, embedding: vectors[i]! })));
   return { stage: "embed", cursor: 0 };
 }

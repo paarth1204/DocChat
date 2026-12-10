@@ -9,7 +9,7 @@ async function main() {
   const missing = [
     !process.env.ANTHROPIC_API_KEY && config.LLM_PROVIDER !== "fake" ? "ANTHROPIC_API_KEY" : null,
     config.EMBEDDING_PROVIDER !== "fake" && !config.EMBEDDING_API_KEY ? "EMBEDDING_API_KEY" : null,
-    config.EMBEDDING_PROVIDER !== "fake" && !config.EMBEDDING_MODEL ? "EMBEDDING_MODEL" : null,
+    config.EMBEDDING_PROVIDER === "openai-compatible" && !config.EMBEDDING_MODEL ? "EMBEDDING_MODEL" : null,
   ].filter(Boolean);
   if (missing.length) {
     console.error(`\n[api] Missing configuration: ${missing.join(", ")}. Copy .env.example to .env and fill it in.\n`);
