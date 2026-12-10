@@ -1,0 +1,53 @@
+# One command: `docker compose up --build`  →  http://localhost:3000
+# Needs a .env file in the repo root (copy .env.example) with your API keys.
+services:
+  mongo:
+    image: mongodb/mongodb-atlas-local:8.0
+    # Atlas Local = MongoDB + Atlas Search/Vector Search (mongot), same APIs as Atlas.
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+      - mongot-data:/data/mongot
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/?directConnection=true
+      LOCAL_DATA_DIR: /data
+      API_PORT: "4000"
+    volumes:
+      - api-files:/data
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_INTERNAL_URL: http://api:4000
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+volumes:
+  mongo-data:
+  mongo-config:
+  mongot-data:
+  api-files:

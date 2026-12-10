@@ -1,0 +1,40 @@
+{
+  "name": "@docchat/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/local.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/local.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "eval": "tsx --env-file-if-exists=../../.env eval/run.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "@vercel/blob": "^2.9.0",
+    "@vercel/functions": "^3.12.3",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.3.0",
+    "helmet": "^9.0.0",
+    "mammoth": "^1.13.1",
+    "mongodb": "^7.10.0",
+    "multer": "^2.5.0",
+    "openai": "^7.72.0",
+    "pdf-lib": "^1.17.1",
+    "unpdf": "^3.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^22.20.8",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "5.9",
+    "vitest": "^5.1.2"
+  }
+}
