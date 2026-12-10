@@ -15,6 +15,13 @@ export interface Embedder {
 
 const BATCH = 64; // chunks are ≤ ~2.2k chars, so 64 stays far below per-request token limits
 
+/** The embeddings provider is rate-limiting us even after retries. */
+export class EmbeddingBusyError extends Error {
+  constructor() {
+    super("Embeddings provider rate limit");
+  }
+}
+
 function requireSetting(value: string | undefined, name: string, hint: string): string {
   if (!value) throw new Error(`${name} is not set (${hint}).`);
   return value;
@@ -58,12 +65,15 @@ class VoyageEmbedder implements Embedder {
       });
       if (r.ok) return ((await r.json()) as { data: { index: number; embedding: number[] }[] }).data;
       const retryable = r.status === 429 || r.status >= 500;
-      if (!retryable || attempt >= 4) {
+      if (r.status === 429 && attempt >= 6) throw new EmbeddingBusyError();
+      if (!retryable || attempt >= 6) {
         // The response body describes the request (model, limits), never document text.
         const detail = (await r.text()).slice(0, 300);
         throw new Error(`Voyage embeddings request failed (${r.status}): ${detail}`);
       }
-      const wait = Number(r.headers.get("retry-after")) * 1000 || 500 * 2 ** attempt;
+      // Low-tier Voyage accounts allow a few requests per minute, so back off for real:
+      // 2s, 4s, 8s, 16s, 20s, 20s (or whatever Retry-After asks for).
+      const wait = Number(r.headers.get("retry-after")) * 1000 || Math.min(20_000, 2000 * 2 ** attempt);
       await new Promise((res) => setTimeout(res, wait));
     }
   }

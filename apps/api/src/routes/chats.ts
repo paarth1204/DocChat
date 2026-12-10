@@ -7,6 +7,7 @@ import { rateLimit } from "../lib/rateLimit.js";
 import { answerQuestion } from "../rag/answer.js";
 import { config } from "../config.js";
 import * as S from "./serialize.js";
+import { EmbeddingBusyError } from "../ai/embeddings.js";
 
 export const chatsRouter = Router();
 chatsRouter.use(requireAuth);
@@ -76,9 +77,12 @@ chatsRouter.post(
       send("done", S.message(msg));
     } catch (err) {
       console.error("[chat] answer failed:", (err as Error).message);
+      const busy = err instanceof EmbeddingBusyError;
       const msg = await req.repo.addMessage(chat._id, {
         role: "assistant",
-        content: "Something went wrong while answering. Please try again.",
+        content: busy
+          ? "Search is busy right now because too many questions came in at once. Wait a minute, then ask again."
+          : "Something went wrong while answering. Please try again.",
         outcome: "error",
       });
       send("done", S.message(msg));

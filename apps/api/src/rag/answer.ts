@@ -111,7 +111,10 @@ export async function answerQuestion(
     return repo.addMessage(chat._id, { role: "assistant", content, outcome: "not_found", blocks: [{ text: content, cites: [] }], citations: [] });
   }
 
-  return repo.addMessage(chat._id, { role: "assistant", content: fullText, outcome: "answered", blocks, citations });
+  // "Not found, but the closest passage is …" — a refusal, even though it cites where it looked.
+  // The citations are kept so the user can check the closest passages themselves.
+  const outcome = fullText.startsWith(NOT_FOUND) ? "not_found" : "answered";
+  return repo.addMessage(chat._id, { role: "assistant", content: fullText, outcome, blocks, citations });
 }
 
 function dedupe(ids: ObjectId[]): ObjectId[] {

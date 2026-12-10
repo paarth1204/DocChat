@@ -69,6 +69,7 @@ const chat = (await agent.post("/api/chats").set("x-docchat", "1").send({})).bod
 let correct = 0;
 let wrong = 0;
 let missed = 0;
+let errors = 0;
 const rows: string[] = [];
 for (const c of spec.cases) {
   // A fresh chat per question so history can't help or hurt.
@@ -89,17 +90,23 @@ for (const c of spec.cases) {
     content: string;
     citations: unknown[];
   };
-  let verdict: "ok" | "WRONG" | "miss";
-  if (c.expect === "refuse") verdict = m.outcome === "not_found" ? "ok" : "WRONG";
+  let verdict: "ok" | "WRONG" | "miss" | "ERROR";
+  // An error (provider outage, rate limit) says nothing about answer quality: count it apart.
+  if (m.outcome === "error") verdict = "ERROR";
+  else if (c.expect === "refuse") verdict = m.outcome === "not_found" ? "ok" : "WRONG";
   else if (m.outcome !== "answered") verdict = "miss";
   else verdict = m.citations.length > 0 && (c.mustInclude ?? []).every((s) => m.content.toLowerCase().includes(s.toLowerCase())) ? "ok" : "WRONG";
   if (verdict === "ok") correct++;
   else if (verdict === "WRONG") wrong++;
-  else missed++;
+  else if (verdict === "miss") missed++;
+  else errors++;
   rows.push(`${verdict.padEnd(5)} [${c.expect}] ${c.q}\n        → ${m.outcome}: ${m.content.replace(/\s+/g, " ").slice(0, 160)}`);
 }
 
 console.log("\n" + rows.join("\n"));
-console.log(`\n${correct}/${spec.cases.length} correct · ${wrong} WRONG answers · ${missed} missed (refused although answerable)`);
+console.log(
+  `\n${correct}/${spec.cases.length} correct · ${wrong} WRONG answers · ${missed} missed (refused although answerable)` +
+    (errors ? ` · ${errors} ERRORS (not graded — see the log above)` : ""),
+);
 await (await db()).dropDatabase();
-process.exit(wrong > 0 ? 1 : 0);
+process.exit(wrong > 0 || errors > 0 ? 1 : 0);
