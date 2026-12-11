@@ -71,7 +71,7 @@ export function layoutPage(items: Item[]): { text: string; tableLike: boolean } 
   }
   lines.sort((a, b) => b.y - a.y);
 
-  type Rec = { cells: string[]; heading: boolean; gapBefore: boolean };
+  type Rec = { cells: string[]; heading: boolean; gapBefore: boolean; y: number };
   const recs: Rec[] = [];
   let prevY: number | null = null;
 
@@ -97,8 +97,20 @@ export function layoutPage(items: Item[]): { text: string; tableLike: boolean } 
     const gapBefore = prevY !== null && prevY - line.y > line.size * 1.9;
     prevY = line.y;
     const heading = line.size >= medianSize * 1.3 && nonEmpty.join(" ").length < 120 && nonEmpty.length === 1;
-    recs.push({ cells: nonEmpty, heading, gapBefore });
+    recs.push({ cells: nonEmpty, heading, gapBefore, y: line.y });
   }
+
+  // A row continues a table run if it follows without a paragraph-sized gap, or if it sits at
+  // the run's own row pitch: padded table rows are often spaced about 2x the font size, which
+  // would otherwise read as a paragraph break after every row.
+  const continuesRun = (start: number, j: number) => {
+    const r = recs[j]!;
+    if (r.cells.length < 3) return false;
+    if (j === start || j - start < 2 || !r.gapBefore) return true;
+    const pitch = recs[start]!.y - recs[start + 1]!.y;
+    const gap = recs[j - 1]!.y - r.y;
+    return Math.abs(gap - pitch) <= Math.max(1, pitch * 0.2);
+  };
 
   // Runs of 3+ consecutive multi-cell lines are rendered as Markdown tables. This is the
   // text-layer fallback; pages flagged tableLike are re-read by vision when allowed.
@@ -107,7 +119,7 @@ export function layoutPage(items: Item[]): { text: string; tableLike: boolean } 
   let multiCellLines = 0;
   for (let i = 0; i < recs.length; ) {
     let j = i;
-    while (j < recs.length && recs[j]!.cells.length >= 3 && (j === i || !recs[j]!.gapBefore || j - i < 2)) j++;
+    while (j < recs.length && continuesRun(i, j)) j++;
     const run = j - i;
     if (run >= 3) {
       multiCellLines += run;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chunkPages, citationBlocks } from "../src/ingest/chunk.js";
-import { parsePdfPages } from "../src/ingest/pdf.js";
+import { layoutPage, parsePdfPages } from "../src/ingest/pdf.js";
 import { htmlToMarkdown } from "../src/ingest/textFormats.js";
 import { makeSamplePdf } from "./fixtures/makeSamplePdf.js";
 import { compactRanges } from "../src/ingest/pipeline.js";
@@ -14,6 +14,30 @@ describe("PDF layout parsing", () => {
     expect(p2!.visionReason).toBe("table");
     expect(p2!.text).toContain("| Plan | Monthly fee | Seats | Storage |");
     expect(p2!.text).toContain("| Starter | $49 | 5 | 10 GB |");
+  });
+
+  // Positioned text items: one per cell, 8 pt text, columns 90 pt apart.
+  const row = (y: number, cells: string[]) =>
+    cells.map((str, c) => ({ str, x: 50 + c * 90, y, width: str.length * 4, height: 8, fontSize: 8 }));
+
+  it("detects tables whose rows are padded about 2x the font size apart", () => {
+    // 16 pt row pitch is more than the 1.9x-font paragraph gap, but it is regular.
+    const items = [
+      { str: "Latest laboratory results", x: 50, y: 800, width: 120, height: 13, fontSize: 13 },
+      ...row(770, ["Patient ID", "Test", "Result", "Flag"]),
+      ...row(754, ["RGH-10231", "Troponin I", "1.8 ng/mL", "High"]),
+      ...row(738, ["RGH-10244", "Potassium", "3.2 mmol/L", "Low"]),
+      ...row(722, ["RGH-10257", "eGFR", "72 mL/min", "Normal"]),
+    ];
+    const { text, tableLike } = layoutPage(items);
+    expect(tableLike).toBe(true);
+    expect(text).toContain("| Patient ID | Test | Result | Flag |");
+    expect(text).toContain("| RGH-10257 | eGFR | 72 mL/min | Normal |");
+  });
+
+  it("does not join unevenly spaced multi-cell lines into a table", () => {
+    const items = [...row(700, ["a", "b", "c"]), ...row(684, ["d", "e", "f"]), ...row(640, ["g", "h", "i"])];
+    expect(layoutPage(items).tableLike).toBe(false);
   });
 });
 
