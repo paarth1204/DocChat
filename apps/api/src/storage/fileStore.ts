@@ -92,10 +92,13 @@ class BlobStore implements FileStore {
 let store: FileStore | null = null;
 export function fileStore(): FileStore {
   if (!store) {
-    if (onVercel && !config.BLOB_READ_WRITE_TOKEN) {
-      throw new Error("BLOB_READ_WRITE_TOKEN is required on Vercel (connect a private Blob store to the API project).");
+    // Connecting a Blob store sets BLOB_STORE_ID (the SDK then signs in with Vercel OIDC);
+    // older stores set BLOB_READ_WRITE_TOKEN instead.
+    const hasBlob = !!(config.BLOB_STORE_ID || config.BLOB_READ_WRITE_TOKEN);
+    if (onVercel && !hasBlob) {
+      throw new Error("No Blob store on Vercel: connect a private Blob store to the API project.");
     }
-    store = config.BLOB_READ_WRITE_TOKEN ? new BlobStore() : new LocalStore();
+    store = hasBlob ? new BlobStore() : new LocalStore();
   }
   return store;
 }

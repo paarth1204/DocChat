@@ -22,6 +22,8 @@ const Env = z.object({
 
   INTERNAL_SECRET: z.string().default("dev-internal-secret-change-me"),
   BLOB_READ_WRITE_TOKEN: z.string().optional(),
+  /** Set by connecting a Blob store on Vercel; the SDK authenticates with Vercel OIDC. */
+  BLOB_STORE_ID: z.string().optional(),
   LOCAL_DATA_DIR: z.string().default(".data"),
   /** Public base URL of this API, used for self-invoking job steps on serverless. */
   SELF_URL: z.string().optional(),

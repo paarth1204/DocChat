@@ -1,7 +1,8 @@
 import { Router, type Request } from "express";
 import multer from "multer";
 import { z } from "zod";
-import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
+import { issueSignedToken } from "@vercel/blob";
+import { handleUploadPresigned, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { config } from "../config.js";
 import { requireAuth, resolveUser, type AuthedRequest } from "../auth/sessions.js";
 import { toId, type UserRepo } from "../db/repo.js";
@@ -117,28 +118,35 @@ documentsRouter.post(
 );
 
 // --- Blob mode: the browser uploads directly to private Vercel Blob storage (no 4.5 MB
-// function body limit). This route only issues a short-lived token for the user's prefix.
+// function body limit). This route only hands out a presigned URL that can write one file,
+// at a path under the signed-in user's prefix, for 15 minutes. The signing token comes from
+// the store over Vercel OIDC (BLOB_STORE_ID), or from BLOB_READ_WRITE_TOKEN on older stores.
+const BLOB_UPLOAD_LIMITS = {
+  allowedContentTypes: [
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "text/plain",
+    "text/markdown",
+  ],
+  maximumSizeInBytes: config.MAX_UPLOAD_MB * 1024 * 1024,
+};
+
 documentsRouter.post(
   "/uploads/blob",
   h(async (req, res) => {
-    const body = req.body as HandleUploadBody;
-    const user = body.type === "blob.generate-client-token" ? await resolveUser(req) : null;
-    const json = await handleUpload({
+    const body = req.body as HandleUploadPresignedBody;
+    const user = body.type === "blob.generate-presigned-url" ? await resolveUser(req) : null;
+    const json = await handleUploadPresigned({
       body,
       request: req as unknown as globalThis.Request,
-      onBeforeGenerateToken: async (pathname) => {
+      getSignedToken: async (pathname) => {
         if (!user) throw new HttpError(401, "Please sign in.");
         if (!keyBelongsTo(pathname, user.id.toHexString())) throw new HttpError(403, "Invalid upload path.");
+        const validUntil = Date.now() + 15 * 60 * 1000;
+        const token = await issueSignedToken({ pathname, operations: ["put"], validUntil, ...BLOB_UPLOAD_LIMITS });
         return {
-          allowedContentTypes: [
-            "application/pdf",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "text/plain",
-            "text/markdown",
-          ],
-          maximumSizeInBytes: config.MAX_UPLOAD_MB * 1024 * 1024,
-          addRandomSuffix: false,
-          allowOverwrite: false,
+          token,
+          urlOptions: { validUntil, ...BLOB_UPLOAD_LIMITS, addRandomSuffix: false, allowOverwrite: false },
         };
       },
     });

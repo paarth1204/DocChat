@@ -1,4 +1,4 @@
-import { upload as blobUpload } from "@vercel/blob/client";
+import { uploadPresigned } from "@vercel/blob/client";
 import { api, ApiError, type AppConfig } from "./api";
 
 export interface UploadResult {
@@ -26,12 +26,12 @@ export async function uploadFile(
   if (cfg.uploadMode === "blob") {
     const { prefix } = await api<{ prefix: string }>("/uploads/prefix");
     const pathname = `${prefix}${crypto.randomUUID()}/${safeName(file.name)}`;
-    const blob = await blobUpload(pathname, file, {
+    // One presigned PUT (files are at most MAX_UPLOAD_MB, well under Blob's single-upload limit).
+    const blob = await uploadPresigned(pathname, file, {
       access: "private",
       handleUploadUrl: "/api/uploads/blob",
       headers: { "x-docchat": "1" },
       contentType: file.type || guessType(file.name),
-      multipart: file.size > 8 * 1024 * 1024,
       onUploadProgress: (e) => onProgress(e.percentage),
     });
     return api<UploadResult>("/documents", { method: "POST", json: { fileKey: blob.pathname, filename: file.name, ...target } });
