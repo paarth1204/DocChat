@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import cookieParser from "cookie-parser";
-import helmetImport, { type HelmetOptions } from "helmet";
+import helmet from "helmet";
 import { timingSafeEqual } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { config } from "./config.js";
@@ -12,12 +12,6 @@ import { chatsRouter } from "./routes/chats.js";
 import { projectsRouter } from "./routes/projects.js";
 import { errorHandler, h, requireAppHeader } from "./lib/http.js";
 import { kickJob } from "./ingest/runner.js";
-
-// helmet's CommonJS types say `export { helmet as default }`. When a build resolves those
-// (Vercel's does), the default import is the module object rather than the function.
-const helmet = ((helmetImport as unknown as { default?: unknown }).default ?? helmetImport) as (
-  options?: HelmetOptions,
-) => express.RequestHandler;
 
 export function createApp() {
   const app = express();

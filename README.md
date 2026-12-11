@@ -36,7 +36,7 @@ Create two Vercel projects from this repo:
 | API | `apps/api` | `MONGODB_URI` (Atlas), `ANTHROPIC_API_KEY`, `EMBEDDING_API_KEY` (Voyage), `INTERNAL_SECRET`, plus a **private** Vercel Blob store connected to the project (this sets `BLOB_READ_WRITE_TOKEN`) |
 | Web | `apps/web` | `API_INTERNAL_URL=https://<api-project>.vercel.app` |
 
-Vercel detects Express from `apps/api/src/app.ts`. The web app proxies `/api/*` to the API, so the browser only ever talks to one origin and the session cookie stays first-party. Atlas needs network access from Vercel; on the free tier that means `0.0.0.0/0` (see Risks).
+Vercel detects Express from `apps/api/index.js`, which re-exports the app that `npm run build` compiled into `dist/`. Vercel's own TypeScript step is skipped because it resolves some packages to their CommonJS types and fails the build. The web app proxies `/api/*` to the API, so the browser only ever talks to one origin and the session cookie stays first-party. Atlas needs network access from Vercel; on the free tier that means `0.0.0.0/0` (see Risks).
 
 Three things to get right on Vercel:
 - `API_INTERNAL_URL` is read when the web app is **built** (Next.js rewrites are compiled in), so set it before the first deploy and redeploy after changing it.
