@@ -19,8 +19,14 @@ let clientPromise: Promise<MongoClient> | null = null;
 
 export function mongoClient(): Promise<MongoClient> {
   if (!clientPromise) {
-    // Reused across warm serverless invocations.
-    clientPromise = new MongoClient(config.MONGODB_URI, { maxPoolSize: 10 }).connect();
+    // Reused across warm serverless invocations. A failed connect is not cached, so a warm
+    // instance recovers on the next request (e.g. after the database's IP allow list changes).
+    const client = new MongoClient(config.MONGODB_URI, { maxPoolSize: 10 });
+    clientPromise = client.connect().catch(async (err: unknown) => {
+      clientPromise = null;
+      await client.close().catch(() => {});
+      throw err;
+    });
   }
   return clientPromise;
 }
